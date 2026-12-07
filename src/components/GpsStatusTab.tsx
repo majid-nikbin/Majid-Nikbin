@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   LocateFixed,
   RefreshCw,
-  Satellite,
   Settings,
   X,
   Check,
@@ -22,7 +21,6 @@ import { GnssStatusState } from '../hooks/useGnssStatus';
 import {
   convertMeters,
   convertSpeedMs,
-  formatPitchRollCompact,
   formatSatelliteShortLabel,
   formatSatelliteTableName,
   getAltitudeUnitLabel,
@@ -127,11 +125,10 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
     filteredSatellites,
     usedCount,
     visibleCount,
-    dop,
-    sensors,
-    battery,
     effectiveGps,
     constellationFixValid,
+    detectedConstellations,
+    isHardwareScanning,
     browserPreviewEnabled,
     setBrowserPreviewEnabled,
   } = gnssState;
@@ -216,12 +213,52 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
     return `${hh}:${mm}:${ss}`;
   };
 
-  const unitLabelText =
-    unitSystem === 'imperial'
-      ? 'Imperial (mph · ft)'
-      : unitSystem === 'nautical'
-      ? 'Nautical (kts · m)'
-      : 'Metric (km/h · m)';
+  const availableConstellationOptions = useMemo(() => {
+    const meta: Record<GnssConstellationMode, { title: string; sub: string }> = {
+      AUTO: { title: 'AUTO', sub: 'All (App Default)' },
+      GPS: { title: 'GPS', sub: 'USA Navstar' },
+      GAL: { title: 'GAL', sub: 'Europe Galileo' },
+      BEIDOU: { title: 'BEIDOU', sub: 'China BDS' },
+      GLONASS: { title: 'GLONASS', sub: 'Russia' },
+    };
+
+    const list: Array<{ id: GnssConstellationMode; title: string; sub: string; unsupported?: boolean }> = [
+      { id: 'AUTO', ...meta.AUTO },
+    ];
+
+    const hwSet = new Set(detectedConstellations);
+    const ordered: GnssConstellationMode[] = ['GPS', 'GAL', 'BEIDOU', 'GLONASS'];
+
+    for (const id of ordered) {
+      if (hwSet.has(id)) {
+        list.push({ id, ...meta[id] });
+      } else if (id === constellationMode && id !== 'AUTO') {
+        list.push({ id, title: meta[id].title, sub: 'Not detected on receiver', unsupported: true });
+      }
+    }
+
+    return list;
+  }, [detectedConstellations, constellationMode]);
+
+  const tableFilterTabs = useMemo(() => {
+    const tabs: Array<{ id: 'ALL' | 'GPS' | 'GALILEO' | 'BEIDOU' | 'GLONASS'; label: string }> = [
+      { id: 'ALL', label: `All (${constellationCounts.ALL})` },
+    ];
+    const hwSet = new Set(detectedConstellations);
+    if (hwSet.has('GPS') || constellationCounts.GPS > 0) {
+      tabs.push({ id: 'GPS', label: `GPS (${constellationCounts.GPS})` });
+    }
+    if (hwSet.has('GAL') || constellationCounts.GALILEO > 0) {
+      tabs.push({ id: 'GALILEO', label: `GAL (${constellationCounts.GALILEO})` });
+    }
+    if (hwSet.has('BEIDOU') || constellationCounts.BEIDOU > 0) {
+      tabs.push({ id: 'BEIDOU', label: `BDS (${constellationCounts.BEIDOU})` });
+    }
+    if (hwSet.has('GLONASS') || constellationCounts.GLONASS > 0) {
+      tabs.push({ id: 'GLONASS', label: `GLO (${constellationCounts.GLONASS})` });
+    }
+    return tabs;
+  }, [detectedConstellations, constellationCounts]);
 
   const surfaceClass = isNightMode
     ? 'bg-zinc-950/90 border-red-900/50 text-red-100'
@@ -232,62 +269,6 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Top Action & Context Header */}
-      <div
-        className={`px-4 py-3 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${surfaceClass}`}
-      >
-        <div className="flex flex-col gap-0.5 min-w-0">
-          <div className="flex items-center gap-2">
-            <Satellite className={`w-4 h-4 shrink-0 ${isNightMode ? 'text-red-400' : 'text-cyan-400'}`} />
-            <h1 className="text-sm sm:text-base font-bold text-white tracking-tight truncate">
-              GNSS Status & Sky View
-            </h1>
-          </div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400 font-mono">
-            <span>Constellation: <strong className="text-slate-200">{constellationMode}</strong></span>
-            <span aria-hidden="true">·</span>
-            <span>Units: <strong className="text-slate-200">{unitLabelText}</strong></span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {sourceType === 'native_android'
-                ? 'Hardware GNSS'
-                : sourceType === 'usb_nmea'
-                ? 'USB NMEA Receiver'
-                : sourceType === 'browser_preview'
-                ? 'Web Sky Preview'
-                : 'Browser Geolocation'}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onRequestGps}
-            className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-cyan-300 flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
-          >
-            {isGpsAcquiring ? (
-              <RefreshCw className="w-4 h-4 animate-spin" />
-            ) : (
-              <LocateFixed className="w-4 h-4" />
-            )}
-            <span>{isGpsAcquiring ? 'Acquiring...' : 'Refresh Fix'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowSettings(true)}
-            className={`min-h-[44px] px-4 py-2 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
-              isNightMode
-                ? 'bg-red-900/70 hover:bg-red-800 border-red-700 text-white'
-                : 'bg-cyan-500 hover:bg-cyan-400 border-cyan-400 text-slate-950 font-bold'
-            }`}
-          >
-            <Settings className="w-4 h-4" />
-            <span>Settings</span>
-          </button>
-        </div>
-      </div>
 
       {/* Warning if single constellation lacks 4 satellites for 3D fix */}
       {constellationMode !== 'AUTO' && !constellationFixValid && (
@@ -303,19 +284,36 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Left Column: Sky-View Polar Plot + SNR Bar Chart */}
         <div className={`lg:col-span-5 rounded-2xl border p-4 sm:p-5 flex flex-col justify-between gap-4 ${surfaceClass}`}>
-          {/* Top Heading Readout & Sky-View Radar */}
+          {/* Top Heading Readout, Small Settings Icon & Sky-View Radar */}
           <div className="relative flex flex-col items-center">
-            {/* Top Left Heading / Top Right Cardinal */}
-            <div className="w-full flex items-start justify-between px-1 mb-[-18px] z-10 pointer-events-none">
-              <div className="flex flex-col">
+            {/* Top Left Heading / Center Compact Settings Icon / Top Right Cardinal */}
+            <div className="w-full flex items-start justify-between px-1 mb-1 z-10">
+              <div className="flex flex-col pointer-events-none">
                 <span className="text-3xl sm:text-4xl font-mono font-bold text-white tabular-nums leading-none">
                   {activeHeading.toString().padStart(3, '0')}°
                 </span>
                 <span className="text-[11px] font-mono text-slate-400 mt-1">
                   {skyOrientation === 'heading' ? 'HDG UP' : 'NORTH UP'}
+                  {constellationMode !== 'AUTO' ? ` · ${constellationMode}` : ''}
                 </span>
               </div>
-              <div className="text-right">
+
+              <button
+                id="btn-gps-radar-settings"
+                type="button"
+                onClick={() => setShowSettings(true)}
+                aria-label="GPS Settings"
+                title="GPS Settings (Units & GNSS Constellation)"
+                className={`w-10 h-10 rounded-xl border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                  isNightMode
+                    ? 'bg-red-950/80 border-red-800/70 text-red-300 hover:bg-red-900'
+                    : 'bg-slate-800/80 border-slate-700 text-cyan-300 hover:bg-slate-700 hover:text-white'
+                }`}
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+
+              <div className="text-right pointer-events-none">
                 <span className="text-3xl sm:text-4xl font-mono font-bold text-white leading-none">
                   {activeCardinal}
                 </span>
@@ -323,20 +321,47 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
             </div>
 
             {/* Circular Sky-View Polar Radar SVG */}
-            <div className="w-full max-w-[340px] aspect-square relative flex items-center justify-center">
+            <div className="w-full max-w-[348px] aspect-square relative flex items-center justify-center">
               <svg
                 viewBox="0 0 360 360"
                 className="w-full h-full select-none overflow-visible"
                 aria-label="GNSS Satellite Sky View Radar"
               >
-                {/* Fixed Lubber Line at Top (Device Heading Pointer) */}
+                <defs>
+                  <radialGradient id="gnss-sky-grad" cx="50%" cy="50%" r="52%">
+                    <stop offset="0%" stopColor={isNightMode ? '#2b0909' : '#0f1f3a'} />
+                    <stop offset="65%" stopColor={isNightMode ? '#140404' : '#070f20'} />
+                    <stop offset="100%" stopColor={isNightMode ? '#090202' : '#020617'} />
+                  </radialGradient>
+                  <filter id="sat-active-glow" x="-50%" y="-50%" width="200%" height="200%">
+                    <feGaussianBlur stdDeviation="2.2" result="blur" />
+                    <feMerge>
+                      <feMergeNode in="blur" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
+                </defs>
+
+                {/* Fixed Outer Instrument Bezel Ring & Top Lubber Pointer */}
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={horizonR + 5}
+                  fill="none"
+                  stroke={isNightMode ? '#7f1d1d' : '#1e293b'}
+                  strokeWidth={1.5}
+                />
+                <polygon
+                  points={`${cx},${cy - horizonR - 3} ${cx - 5.5},${cy - horizonR - 12} ${cx + 5.5},${cy - horizonR - 12}`}
+                  fill={isNightMode ? '#f87171' : '#22d3ee'}
+                />
                 <line
                   x1={cx}
-                  y1={cy - horizonR - 14}
+                  y1={cy - horizonR - 3}
                   x2={cx}
-                  y2={cy - horizonR + 4}
-                  stroke="#06b6d4"
-                  strokeWidth={2.5}
+                  y2={cy - horizonR + 6}
+                  stroke={isNightMode ? '#f87171' : '#22d3ee'}
+                  strokeWidth={2}
                   strokeLinecap="round"
                 />
 
@@ -345,40 +370,75 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
                   transform={`rotate(${skyRotation} ${cx} ${cy})`}
                   style={{ transition: 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1)' }}
                 >
-                  {/* Horizon & Elevation Rings (0°, 30°, 60°) */}
+                  {/* Sky Backdrop & Outer Horizon Ring */}
                   <circle
                     cx={cx}
                     cy={cy}
                     r={horizonR}
-                    fill={isNightMode ? 'rgba(20,5,5,0.65)' : 'rgba(2,6,23,0.75)'}
-                    stroke="#d97706"
-                    strokeOpacity={0.7}
-                    strokeWidth={1.5}
+                    fill="url(#gnss-sky-grad)"
+                    stroke={isNightMode ? '#b91c1c' : '#d97706'}
+                    strokeOpacity={0.85}
+                    strokeWidth={1.75}
                   />
+
+                  {/* Perimeter 5° / 15° / 30° Precision Degree Ticks */}
+                  {Array.from({ length: 72 }, (_, idx) => {
+                    const deg = idx * 5;
+                    const rad = ((deg - 90) * Math.PI) / 180;
+                    const isMajor = deg % 30 === 0;
+                    const isMid = deg % 15 === 0;
+                    const inner = horizonR - (isMajor ? 7 : isMid ? 4.5 : 2.5);
+                    return (
+                      <line
+                        key={`tick-${deg}`}
+                        x1={cx + inner * Math.cos(rad)}
+                        y1={cy + inner * Math.sin(rad)}
+                        x2={cx + horizonR * Math.cos(rad)}
+                        y2={cy + horizonR * Math.sin(rad)}
+                        stroke={isNightMode ? '#ef4444' : '#f59e0b'}
+                        strokeOpacity={isMajor ? 0.8 : isMid ? 0.5 : 0.28}
+                        strokeWidth={isMajor ? 1.4 : 0.9}
+                      />
+                    );
+                  })}
+
+                  {/* Elevation Rings (30°, 60°, and 82° Zenith Ring) */}
                   <circle
                     cx={cx}
                     cy={cy}
                     r={(horizonR * 2) / 3}
                     fill="none"
-                    stroke="#d97706"
-                    strokeOpacity={0.45}
+                    stroke={isNightMode ? '#dc2626' : '#d97706'}
+                    strokeOpacity={0.48}
                     strokeWidth={1}
+                    strokeDasharray="3 3"
                   />
                   <circle
                     cx={cx}
                     cy={cy}
                     r={horizonR / 3}
                     fill="none"
-                    stroke="#d97706"
-                    strokeOpacity={0.45}
+                    stroke={isNightMode ? '#dc2626' : '#d97706'}
+                    strokeOpacity={0.48}
                     strokeWidth={1}
+                    strokeDasharray="3 3"
+                  />
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={12}
+                    fill="none"
+                    stroke={isNightMode ? '#991b1b' : '#475569'}
+                    strokeOpacity={0.45}
+                    strokeWidth={0.8}
                   />
 
-                  {/* Radial Azimuth Lines (every 45°) */}
-                  {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => {
+                  {/* Radial Azimuth Spokes (every 30°) */}
+                  {[0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330].map((deg) => {
                     const rad = ((deg - 90) * Math.PI) / 180;
                     const x2 = cx + horizonR * Math.cos(rad);
                     const y2 = cy + horizonR * Math.sin(rad);
+                    const isCardinal = deg % 90 === 0;
                     return (
                       <line
                         key={deg}
@@ -386,30 +446,32 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
                         y1={cy}
                         x2={x2}
                         y2={y2}
-                        stroke="#d97706"
-                        strokeOpacity={deg % 90 === 0 ? 0.5 : 0.25}
-                        strokeWidth={1}
+                        stroke={isNightMode ? '#b91c1c' : '#d97706'}
+                        strokeOpacity={isCardinal ? 0.42 : 0.16}
+                        strokeWidth={isCardinal ? 1.1 : 0.8}
                       />
                     );
                   })}
 
                   {/* Elevation Degree Labels */}
                   <text
-                    x={cx + 3}
-                    y={cy - (horizonR * 2) / 3 + 12}
-                    fill="#d97706"
-                    fillOpacity={0.8}
-                    fontSize="10"
+                    x={cx + 4}
+                    y={cy - (horizonR * 2) / 3 + 11}
+                    fill={isNightMode ? '#f87171' : '#fbbf24'}
+                    fillOpacity={0.85}
+                    fontSize="9.5"
+                    fontWeight="600"
                     fontFamily="monospace"
                   >
                     30°
                   </text>
                   <text
-                    x={cx + 3}
-                    y={cy - horizonR / 3 + 12}
-                    fill="#d97706"
-                    fillOpacity={0.8}
-                    fontSize="10"
+                    x={cx + 4}
+                    y={cy - horizonR / 3 + 11}
+                    fill={isNightMode ? '#f87171' : '#fbbf24'}
+                    fillOpacity={0.85}
+                    fontSize="9.5"
+                    fontWeight="600"
                     fontFamily="monospace"
                   >
                     60°
@@ -417,15 +479,24 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
 
                   {/* Magnetic North (MN) indicator offset by variation */}
                   <g transform={`rotate(${magVariation} ${cx} ${cy})`}>
+                    <line
+                      x1={cx}
+                      y1={cy - horizonR}
+                      x2={cx}
+                      y2={cy - horizonR - 6}
+                      stroke="#cbd5e1"
+                      strokeOpacity={0.7}
+                      strokeWidth={1.2}
+                    />
                     <text
                       x={cx}
-                      y={cy - horizonR - 8}
+                      y={cy - horizonR - 11}
                       textAnchor="middle"
-                      fill="#cbd5e1"
-                      fontSize="10"
+                      fill="#94a3b8"
+                      fontSize="9"
                       fontWeight="bold"
                       fontFamily="monospace"
-                      transform={`rotate(${-skyRotation - magVariation} ${cx} ${cy - horizonR - 11})`}
+                      transform={`rotate(${-skyRotation - magVariation} ${cx} ${cy - horizonR - 12})`}
                     >
                       MN
                     </text>
@@ -443,7 +514,7 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
                     { label: 'NW', deg: 315, main: false },
                   ].map((c) => {
                     const rad = ((c.deg - 90) * Math.PI) / 180;
-                    const dist = horizonR + 15;
+                    const dist = horizonR + 16;
                     const tx = cx + dist * Math.cos(rad);
                     const ty = cy + dist * Math.sin(rad);
                     return (
@@ -453,7 +524,7 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
                         y={ty}
                         textAnchor="middle"
                         dominantBaseline="central"
-                        fill={c.label === 'N' ? '#ef4444' : '#e2e8f0'}
+                        fill={c.label === 'N' ? '#ef4444' : c.main ? '#f1f5f9' : '#94a3b8'}
                         fontSize={c.main ? '13' : '10'}
                         fontWeight="bold"
                         fontFamily="monospace"
@@ -464,43 +535,57 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
                     );
                   })}
 
-                  {/* North / South Compass Needle */}
+                  {/* Beveled North / South Compass Needle */}
                   <line
                     x1={cx}
-                    y1={cy + horizonR - 2}
+                    y1={cy + horizonR - 3}
                     x2={cx}
-                    y2={cy - horizonR + 2}
-                    stroke="#3b82f6"
-                    strokeOpacity={0.35}
-                    strokeWidth={1.5}
+                    y2={cy - horizonR + 3}
+                    stroke="#38bdf8"
+                    strokeOpacity={0.22}
+                    strokeWidth={1.2}
                   />
-                  {/* Center Needle Diamond (Red North / Blue South) */}
+                  {/* North Red Half-Bevels */}
                   <polygon
-                    points={`${cx},${cy - 44} ${cx + 7},${cy} ${cx - 7},${cy}`}
+                    points={`${cx},${cy - 44} ${cx},${cy} ${cx - 6.5},${cy}`}
                     fill="#ef4444"
-                    fillOpacity={0.85}
+                    fillOpacity={0.92}
                   />
                   <polygon
-                    points={`${cx},${cy + 44} ${cx + 7},${cy} ${cx - 7},${cy}`}
-                    fill="#2563eb"
-                    fillOpacity={0.85}
+                    points={`${cx},${cy - 44} ${cx + 6.5},${cy} ${cx},${cy}`}
+                    fill="#b91c1c"
+                    fillOpacity={0.92}
+                  />
+                  {/* South Blue Half-Bevels */}
+                  <polygon
+                    points={`${cx},${cy + 44} ${cx},${cy} ${cx - 6.5},${cy}`}
+                    fill="#3b82f6"
+                    fillOpacity={0.88}
                   />
                   <polygon
-                    points={`${cx},${cy - horizonR + 1} ${cx - 6},${cy - horizonR + 11} ${cx + 6},${cy - horizonR + 11}`}
+                    points={`${cx},${cy + 44} ${cx + 6.5},${cy} ${cx},${cy}`}
+                    fill="#1d4ed8"
+                    fillOpacity={0.88}
+                  />
+                  {/* Center Compass Pivot Ring */}
+                  <circle cx={cx} cy={cy} r={4} fill="#0f172a" stroke="#e2e8f0" strokeWidth={1.2} />
+                  {/* Rim North / South Arrowheads */}
+                  <polygon
+                    points={`${cx},${cy - horizonR + 1} ${cx - 5.5},${cy - horizonR + 10} ${cx + 5.5},${cy - horizonR + 10}`}
                     fill="#ef4444"
                   />
                   <polygon
-                    points={`${cx},${cy + horizonR - 1} ${cx - 6},${cy + horizonR - 11} ${cx + 6},${cy + horizonR - 11}`}
+                    points={`${cx},${cy + horizonR - 1} ${cx - 5.5},${cy + horizonR - 10} ${cx + 5.5},${cy + horizonR - 10}`}
                     fill="#3b82f6"
                   />
 
-                  {/* Satellite Markers */}
+                  {/* Satellite Markers with High-Contrast Backdrop Halo */}
                   {filteredSatellites.map((sat) => {
                     const pos = projectSatellite(sat);
                     const color = sat.usedInFix
                       ? '#22c55e'
                       : sat.cn0 >= 20
-                      ? '#6366f1'
+                      ? '#60a5fa'
                       : '#94a3b8';
                     const isSelected =
                       selectedSat?.constellation === sat.constellation &&
@@ -513,42 +598,58 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
                         transform={`translate(${pos.x}, ${pos.y}) rotate(${-skyRotation})`}
                         onClick={() => setSelectedSat(isSelected ? null : sat)}
                         className="cursor-pointer"
+                        filter={sat.usedInFix ? 'url(#sat-active-glow)' : undefined}
                       >
                         {isSelected && (
-                          <circle r={12} fill="none" stroke="#06b6d4" strokeWidth={1.5} />
+                          <circle r={12} fill="rgba(6, 182, 212, 0.14)" stroke="#22d3ee" strokeWidth={1.6} />
                         )}
-                        {/* Invisible hit target */}
                         <circle r={12} fill="transparent" />
 
                         {sat.constellation === 'GLONASS' ? (
-                          <rect x={-4.5} y={-4.5} width={9} height={9} fill={color} rx={1} />
+                          <rect
+                            x={-4.8}
+                            y={-4.8}
+                            width={9.6}
+                            height={9.6}
+                            fill={color}
+                            stroke="#020617"
+                            strokeWidth={1.2}
+                            rx={1.5}
+                          />
                         ) : sat.constellation === 'GALILEO' ? (
-                          <g stroke={color} strokeWidth={2.2} strokeLinecap="round">
-                            <line x1={0} y1={-5.5} x2={0} y2={5.5} />
-                            <line x1={-5.5} y1={0} x2={5.5} y2={0} />
+                          <g strokeLinecap="round">
+                            <line x1={0} y1={-6} x2={0} y2={6} stroke="#020617" strokeWidth={3.8} />
+                            <line x1={-6} y1={0} x2={6} y2={0} stroke="#020617" strokeWidth={3.8} />
+                            <line x1={0} y1={-5.5} x2={0} y2={5.5} stroke={color} strokeWidth={2.2} />
+                            <line x1={-5.5} y1={0} x2={5.5} y2={0} stroke={color} strokeWidth={2.2} />
                           </g>
                         ) : sat.constellation === 'BEIDOU' ? (
-                          <g stroke={color} strokeWidth={2.2} strokeLinecap="round">
-                            <line x1={-4.5} y1={-4.5} x2={4.5} y2={4.5} />
-                            <line x1={4.5} y1={-4.5} x2={-4.5} y2={4.5} />
+                          <g strokeLinecap="round">
+                            <line x1={-5} y1={-5} x2={5} y2={5} stroke="#020617" strokeWidth={3.8} />
+                            <line x1={5} y1={-5} x2={-5} y2={5} stroke="#020617" strokeWidth={3.8} />
+                            <line x1={-4.5} y1={-4.5} x2={4.5} y2={4.5} stroke={color} strokeWidth={2.2} />
+                            <line x1={4.5} y1={-4.5} x2={-4.5} y2={4.5} stroke={color} strokeWidth={2.2} />
                           </g>
                         ) : sat.constellation === 'QZSS' || sat.constellation === 'SBAS' ? (
                           <polygon
-                            points="0,-5.5 5.5,0 0,5.5 -5.5,0"
-                            fill="none"
+                            points="0,-5.8 5.8,0 0,5.8 -5.8,0"
+                            fill="#020617"
                             stroke={color}
                             strokeWidth={1.8}
                           />
                         ) : (
-                          <circle r={5} fill={color} />
+                          <circle r={5.2} fill={color} stroke="#020617" strokeWidth={1.2} />
                         )}
 
                         <text
-                          x={7}
+                          x={7.5}
                           y={3.5}
-                          fill={sat.usedInFix ? '#86efac' : '#cbd5e1'}
+                          fill={sat.usedInFix ? '#86efac' : '#e2e8f0'}
+                          stroke="#020617"
+                          strokeWidth={2.4}
+                          paintOrder="stroke"
                           fontSize="10"
-                          fontWeight="600"
+                          fontWeight="700"
                           fontFamily="monospace"
                         >
                           {shortLabel}
@@ -667,45 +768,15 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
 
         {/* Right Column: Precision Telemetry Grid + Satellite Roster Table */}
         <div className="lg:col-span-7 flex flex-col gap-5">
-          {/* Telemetry Readout Grid (Hairline separated, crisp tabular-nums) */}
+          {/* Telemetry Readout Grid (Speed, Altitude, Last Fix UTC, Lat/Lon) */}
           <div className={`rounded-2xl border overflow-hidden ${surfaceClass}`}>
-            {/* Row 1: Pitch/Roll, Mag. field/decl., Accel */}
+            {/* Row 1: Speed, Altitude MSL, Last fix (UTC) */}
             <div className={`grid grid-cols-3 border-b ${dividerColor}`}>
-              <div className={`p-3 sm:p-4 text-center border-r ${dividerColor}`}>
-                <div className={`text-[11px] sm:text-xs font-medium mb-1 ${labelTextClass}`}>
-                  Pitch/Roll (°)
-                </div>
-                <div className="text-lg sm:text-2xl font-mono font-bold text-white tabular-nums">
-                  {formatPitchRollCompact(compass.pitch, compass.roll)}
-                </div>
-              </div>
-
-              <div className={`p-3 sm:p-4 text-center border-r ${dividerColor}`}>
-                <div className={`text-[11px] sm:text-xs font-medium mb-1 ${labelTextClass}`}>
-                  Mag. field (µT)/decl.
-                </div>
-                <div className="text-lg sm:text-2xl font-mono font-bold text-white tabular-nums">
-                  {sensors.magTotalUt ?? '--'}/{sensors.magHorizUt ?? '--'}/{Math.round(magVariation)}°
-                </div>
-              </div>
-
-              <div className="p-3 sm:p-4 text-center">
-                <div className={`text-[11px] sm:text-xs font-medium mb-1 ${labelTextClass}`}>
-                  Accel. (g)
-                </div>
-                <div className="text-lg sm:text-2xl font-mono font-bold text-white tabular-nums">
-                  {sensors.accelG !== null ? sensors.accelG.toFixed(2) : '0.00'}
-                </div>
-              </div>
-            </div>
-
-            {/* Row 2: Speed, Altitude MSL, Last fix (UTC) */}
-            <div className={`grid grid-cols-3 border-b ${dividerColor}`}>
-              <div className={`p-3 sm:p-4 text-center border-r ${dividerColor}`}>
+              <div className={`p-3.5 sm:p-4 text-center border-r ${dividerColor}`}>
                 <div className={`text-[11px] sm:text-xs font-medium mb-1 ${labelTextClass}`}>
                   Speed ({speedUnit})
                 </div>
-                <div className="text-xl sm:text-2xl font-mono font-bold text-white tabular-nums">
+                <div className="text-xl sm:text-3xl font-mono font-bold text-white tabular-nums">
                   {speedValue !== null
                     ? unitSystem === 'nautical'
                       ? speedValue.toFixed(1)
@@ -714,28 +785,28 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
                 </div>
               </div>
 
-              <div className={`p-3 sm:p-4 text-center border-r ${dividerColor}`}>
+              <div className={`p-3.5 sm:p-4 text-center border-r ${dividerColor}`}>
                 <div className={`text-[11px] sm:text-xs font-medium mb-1 ${labelTextClass}`}>
                   Altitude ({altUnit}) MSL
                 </div>
-                <div className="text-xl sm:text-2xl font-mono font-bold text-white tabular-nums">
+                <div className="text-xl sm:text-3xl font-mono font-bold text-white tabular-nums">
                   {altitudeValue !== null ? altitudeValue.toFixed(1) : '---.-'}
                 </div>
               </div>
 
-              <div className="p-3 sm:p-4 text-center">
+              <div className="p-3.5 sm:p-4 text-center">
                 <div className={`text-[11px] sm:text-xs font-medium mb-1 ${labelTextClass}`}>
                   Last fix (UTC)
                 </div>
-                <div className="text-lg sm:text-2xl font-mono font-bold text-white tabular-nums">
+                <div className="text-lg sm:text-3xl font-mono font-bold text-white tabular-nums">
                   {formatLastFixUtc(effectiveGps.timestamp)}
                 </div>
               </div>
             </div>
 
-            {/* Row 3: Latitude & Longitude */}
-            <div className={`grid grid-cols-1 sm:grid-cols-2 border-b ${dividerColor}`}>
-              <div className={`p-3 sm:p-4 text-center sm:border-r border-b sm:border-b-0 ${dividerColor}`}>
+            {/* Row 2: Latitude & Longitude */}
+            <div className="grid grid-cols-1 sm:grid-cols-2">
+              <div className={`p-3.5 sm:p-4 text-center sm:border-r border-b sm:border-b-0 ${dividerColor}`}>
                 <div className={`text-[11px] sm:text-xs font-medium mb-1 ${labelTextClass}`}>
                   Latitude ({coordFormat})
                 </div>
@@ -744,7 +815,7 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
                 </div>
               </div>
 
-              <div className="p-3 sm:p-4 text-center">
+              <div className="p-3.5 sm:p-4 text-center">
                 <div className={`text-[11px] sm:text-xs font-medium mb-1 ${labelTextClass}`}>
                   Longitude ({coordFormat})
                 </div>
@@ -753,60 +824,17 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
                 </div>
               </div>
             </div>
-
-            {/* Row 4: Battery, DOP/HDOP/VDOP, Brightness (lux) */}
-            <div className="grid grid-cols-3">
-              <div className={`p-3 sm:p-4 text-center border-r ${dividerColor}`}>
-                <div className={`text-[11px] sm:text-xs font-medium mb-1 ${labelTextClass}`}>
-                  Batt.{' '}
-                  {battery.tempC !== null || battery.voltageV !== null
-                    ? `(${battery.tempC ?? '--'}°C ${battery.voltageV ? `${battery.voltageV.toFixed(2)}V` : ''})`
-                    : ''}
-                </div>
-                <div className="text-xl sm:text-2xl font-mono font-bold text-white tabular-nums">
-                  {battery.level !== null ? `${battery.level}%` : '--%'}
-                </div>
-              </div>
-
-              <div className={`p-3 sm:p-4 text-center border-r ${dividerColor}`}>
-                <div className={`text-[11px] sm:text-xs font-medium mb-1 ${labelTextClass}`}>
-                  DOP/HDOP/VDOP
-                </div>
-                <div className="text-lg sm:text-2xl font-mono font-bold text-white tabular-nums">
-                  {dop.pdop !== null ? dop.pdop.toFixed(1) : '--'}/
-                  {dop.hdop !== null ? dop.hdop.toFixed(1) : '--'}/
-                  {dop.vdop !== null ? dop.vdop.toFixed(1) : '--'}
-                </div>
-              </div>
-
-              <div className="p-3 sm:p-4 text-center">
-                <div className={`text-[11px] sm:text-xs font-medium mb-1 ${labelTextClass}`}>
-                  Brightness (lux)
-                </div>
-                <div className="text-xl sm:text-2xl font-mono font-bold text-white tabular-nums">
-                  {sensors.lux !== null ? sensors.lux.toFixed(1) : '0.0'}
-                </div>
-              </div>
-            </div>
           </div>
 
           {/* Satellite List Table */}
           <div className={`rounded-2xl border flex flex-col overflow-hidden ${surfaceClass}`}>
-            {/* Constellation Filter Tabs */}
+            {/* Constellation Filter Tabs (Filtered dynamically to hardware-detected constellations) */}
             <div className={`px-4 py-2.5 border-b ${dividerColor} flex flex-wrap items-center justify-between gap-2`}>
               <span className="text-xs font-semibold text-slate-300">
                 Tracked Satellites
               </span>
               <div className="flex items-center gap-1 p-1 bg-slate-950 rounded-lg border border-slate-800 overflow-x-auto">
-                {(
-                  [
-                    { id: 'ALL', label: `All (${constellationCounts.ALL})` },
-                    { id: 'GPS', label: `GPS (${constellationCounts.GPS})` },
-                    { id: 'GALILEO', label: `GAL (${constellationCounts.GALILEO})` },
-                    { id: 'BEIDOU', label: `BDS (${constellationCounts.BEIDOU})` },
-                    { id: 'GLONASS', label: `GLO (${constellationCounts.GLONASS})` },
-                  ] as const
-                ).map((tab) => (
+                {tableFilterTabs.map((tab) => (
                   <button
                     key={tab.id}
                     type="button"
@@ -956,24 +984,23 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
               </div>
             </div>
 
-            {/* 2. Positioning Constellation Source */}
+            {/* 2. Positioning Constellation Source (App-Wide Default) */}
             <div className="flex flex-col gap-2">
               <label className="text-xs font-semibold text-slate-300">
-                Positioning GNSS Constellation
+                App-Wide GNSS Positioning Source
               </label>
-              <p className="text-[11px] text-slate-400">
-                Select which satellite network computes your position fix, DOP, and sky plot. AUTO uses all visible constellations (device default).
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                Sets the default satellite constellation used across the entire app (GPS, Nav, Route, and NMEA Output). <strong className="text-slate-200">AUTO</strong> is the system default using all available constellations. Only constellations detected by your device hardware are listed below.
               </p>
+
+              {isHardwareScanning && (
+                <div className="text-[11px] font-mono text-amber-300 bg-amber-950/40 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
+                  Scanning device GNSS hardware for supported constellations...
+                </div>
+              )}
+
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {(
-                  [
-                    { id: 'AUTO', title: 'AUTO', sub: 'All (Default)' },
-                    { id: 'GPS', title: 'GPS', sub: 'USA Navstar' },
-                    { id: 'GAL', title: 'GAL', sub: 'Europe Galileo' },
-                    { id: 'BEIDOU', title: 'BEIDOU', sub: 'China BDS' },
-                    { id: 'GLONASS', title: 'GLONASS', sub: 'Russia' },
-                  ] as const
-                ).map((c) => {
+                {availableConstellationOptions.map((c) => {
                   const active = constellationMode === c.id;
                   return (
                     <button
@@ -982,7 +1009,9 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
                       onClick={() => onConstellationModeChange(c.id)}
                       className={`min-h-[48px] px-3 py-2 rounded-xl border text-left transition-colors flex items-center justify-between gap-2 ${
                         active
-                          ? 'bg-cyan-500/15 border-cyan-400 text-white'
+                          ? c.unsupported
+                            ? 'bg-amber-500/15 border-amber-400 text-amber-200'
+                            : 'bg-cyan-500/15 border-cyan-400 text-white'
                           : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
                       }`}
                     >
@@ -995,6 +1024,12 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
                   );
                 })}
               </div>
+
+              {detectedConstellations.length > 0 && (
+                <div className="text-[10px] font-mono text-slate-400">
+                  Hardware detected: {detectedConstellations.join(' · ')}
+                </div>
+              )}
             </div>
 
             {/* 3. Sky Radar Orientation & Coordinate Format */}
@@ -1065,13 +1100,28 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={() => setShowSettings(false)}
-              className="w-full min-h-[44px] rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-sm transition-colors"
-            >
-              Done
-            </button>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={onRequestGps}
+                className="min-h-[44px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-cyan-300 flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+              >
+                {isGpsAcquiring ? (
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                ) : (
+                  <LocateFixed className="w-4 h-4" />
+                )}
+                <span>{isGpsAcquiring ? 'Acquiring...' : 'Refresh Fix'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowSettings(false)}
+                className="flex-1 min-h-[44px] rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-sm transition-colors"
+              >
+                Done
+              </button>
+            </div>
           </div>
         </div>
       )}

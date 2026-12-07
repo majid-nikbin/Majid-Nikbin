@@ -39,6 +39,8 @@ export interface GnssStatusState {
   battery: GnssBatteryInfo;
   effectiveGps: GpsData;
   constellationFixValid: boolean;
+  detectedConstellations: GnssConstellationMode[];
+  isHardwareScanning: boolean;
   browserPreviewEnabled: boolean;
   setBrowserPreviewEnabled: (enabled: boolean) => void;
 }
@@ -98,6 +100,23 @@ export function useGnssStatus(
 
   const [usbSatellites, setUsbSatellites] = useState<GnssSatellite[]>([]);
   const [usbDop, setUsbDop] = useState<GnssDopData>({ pdop: null, hdop: null, vdop: null });
+  const [nativeObservedConstellations, setNativeObservedConstellations] = useState<
+    GnssConstellationMode[]
+  >(() => {
+    try {
+      const cached = localStorage.getItem('mariner_hw_gnss_constellations_v1');
+      if (cached) {
+        const arr = JSON.parse(cached);
+        if (Array.isArray(arr)) {
+          return arr.filter(
+            (c): c is GnssConstellationMode =>
+              c === 'GPS' || c === 'GAL' || c === 'BEIDOU' || c === 'GLONASS'
+          );
+        }
+      }
+    } catch {}
+    return [];
+  });
 
   const [webAccelG, setWebAccelG] = useState<number | null>(null);
   const [webBattery, setWebBattery] = useState<GnssBatteryInfo>({
@@ -151,13 +170,36 @@ export function useGnssStatus(
             tempC: typeof parsed.battery.tempC === 'number' ? parsed.battery.tempC : null,
           });
         }
+        if (Array.isArray(parsed.observedConstellations)) {
+          const valid = parsed.observedConstellations.filter(
+            (c: unknown): c is GnssConstellationMode =>
+              c === 'GPS' || c === 'GAL' || c === 'BEIDOU' || c === 'GLONASS'
+          );
+          if (valid.length > 0) {
+            setNativeObservedConstellations((prev) => {
+              const merged = Array.from(new Set([...prev, ...valid]));
+              if (merged.length !== prev.length) {
+                try {
+                  localStorage.setItem(
+                    'mariner_hw_gnss_constellations_v1',
+                    JSON.stringify(merged)
+                  );
+                } catch {}
+              }
+              return merged;
+            });
+          }
+        }
       } catch {}
     };
 
     pollNative();
-    const timer = setInterval(pollNative, isActiveTab ? 1000 : 3000);
+    const timer = setInterval(
+      pollNative,
+      isActiveTab || constellationMode !== 'AUTO' ? 1000 : 3000
+    );
     return () => clearInterval(timer);
-  }, [hasNativeBridge, isActiveTab]);
+  }, [hasNativeBridge, isActiveTab, constellationMode]);
 
   // 2. Subscribe to USB OTG NMEA GSV/GSA stream
   useEffect(() => {
@@ -271,6 +313,43 @@ export function useGnssStatus(
     gps.longitude,
     tickNow,
   ]);
+
+  // Determine hardware-supported GNSS constellations dynamically
+  const detectedConstellations = useMemo<GnssConstellationMode[]>(() => {
+    const orderedModes: GnssConstellationMode[] = ['GPS', 'GAL', 'BEIDOU', 'GLONASS'];
+    const satSet = new Set<GnssConstellationMode>();
+
+    for (const sat of allSatellites) {
+      if (sat.constellation === 'GPS') satSet.add('GPS');
+      else if (sat.constellation === 'GALILEO') satSet.add('GAL');
+      else if (sat.constellation === 'BEIDOU') satSet.add('BEIDOU');
+      else if (sat.constellation === 'GLONASS') satSet.add('GLONASS');
+    }
+
+    if (sourceType === 'native_android') {
+      for (const c of nativeObservedConstellations) satSet.add(c);
+      for (const k of Object.keys(constellationFixes)) {
+        if (k === 'GPS' || k === 'GAL' || k === 'BEIDOU' || k === 'GLONASS') {
+          satSet.add(k);
+        }
+      }
+      return orderedModes.filter((m) => satSet.has(m));
+    }
+
+    if (sourceType === 'usb_nmea') {
+      return orderedModes.filter((m) => satSet.has(m));
+    }
+
+    if (sourceType === 'browser_preview') {
+      return orderedModes;
+    }
+
+    return [];
+  }, [allSatellites, sourceType, nativeObservedConstellations, constellationFixes]);
+
+  const isHardwareScanning =
+    (sourceType === 'native_android' || sourceType === 'usb_nmea') &&
+    detectedConstellations.length === 0;
 
   // Filter satellites according to selected positioning constellation (AUTO / GPS / GAL / BEIDOU / GLONASS)
   const filteredSatellites = useMemo(() => {
@@ -423,6 +502,8 @@ export function useGnssStatus(
     battery,
     effectiveGps,
     constellationFixValid,
+    detectedConstellations,
+    isHardwareScanning,
     browserPreviewEnabled,
     setBrowserPreviewEnabled: toggleBrowserPreview,
   };

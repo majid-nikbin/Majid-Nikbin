@@ -1,7 +1,6 @@
 package com.mariner.pro;
 
 import android.Manifest;
-import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -23,7 +22,9 @@ import android.os.Looper;
 import android.webkit.JavascriptInterface;
 import androidx.core.content.ContextCompat;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -64,6 +65,7 @@ public class MarinerGnssBridge implements SensorEventListener {
 
     // Per-constellation NMEA GGA/RMC fixes if emitted by chipset (GP, GA, GB/BD, GL)
     private final Map<String, JSONObject> constellationFixes = new HashMap<>();
+    private final Set<String> observedConstellations = new HashSet<>();
 
     // Hardware Sensors
     private float magTotalUt = 0f;
@@ -270,8 +272,22 @@ public class MarinerGnssBridge implements SensorEventListener {
             }
             synchronized (lock) {
                 latestSatellites = arr;
+                for (int i = 0; i < count; i++) {
+                    String modeKey = normalizeConstellationMode(mapConstellation(status.getConstellationType(i)));
+                    if (modeKey != null) {
+                        observedConstellations.add(modeKey);
+                    }
+                }
             }
         } catch (Exception ignored) {}
+    }
+
+    private String normalizeConstellationMode(String constellation) {
+        if ("GPS".equals(constellation)) return "GPS";
+        if ("GALILEO".equals(constellation)) return "GAL";
+        if ("BEIDOU".equals(constellation)) return "BEIDOU";
+        if ("GLONASS".equals(constellation)) return "GLONASS";
+        return null;
     }
 
     private String mapConstellation(int cType) {
@@ -352,6 +368,7 @@ public class MarinerGnssBridge implements SensorEventListener {
                     if (!Double.isNaN(lat) && !Double.isNaN(lon) && fixQ > 0) {
                         String cKey = talkerToConstellation(talker);
                         if (cKey != null) {
+                            observedConstellations.add(cKey);
                             JSONObject cFix = new JSONObject();
                             cFix.put("lat", lat);
                             cFix.put("lon", lon);
@@ -359,6 +376,11 @@ public class MarinerGnssBridge implements SensorEventListener {
                             cFix.put("hdop", Double.isNaN(hdop) ? JSONObject.NULL : hdop);
                             cFix.put("timestamp", timestamp > 0 ? timestamp : System.currentTimeMillis());
                             constellationFixes.put(cKey, cFix);
+                        }
+                    } else {
+                        String cKey = talkerToConstellation(talker);
+                        if (cKey != null) {
+                            observedConstellations.add(cKey);
                         }
                     }
                 }
@@ -428,6 +450,12 @@ public class MarinerGnssBridge implements SensorEventListener {
                     cFixes.put(entry.getKey(), entry.getValue());
                 }
                 root.put("constellationFixes", cFixes);
+
+                JSONArray obsArr = new JSONArray();
+                for (String c : observedConstellations) {
+                    obsArr.put(c);
+                }
+                root.put("observedConstellations", obsArr);
 
                 JSONObject sensors = new JSONObject();
                 sensors.put("hasMagSensor", hasMagSensor);

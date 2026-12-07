@@ -235,10 +235,15 @@ export default function App() {
     activeTab === 'gps'
   );
 
-  // Automatically calculate regional magnetic declination based on GPS position
+  // App-wide active GNSS fix respects the selected constellation across all tabs
+  const activeGps = gnssState.effectiveGps;
+  const activeHasRealGps =
+    hasRealGps && (gnssConstellationMode === 'AUTO' || gnssState.constellationFixValid);
+
+  // Automatically calculate regional magnetic declination based on active GPS position
   useEffect(() => {
-    if (gps.latitude !== null && gps.longitude !== null) {
-      const estimatedDecl = estimateMagneticDeclination(gps.latitude, gps.longitude);
+    if (activeGps.latitude !== null && activeGps.longitude !== null) {
+      const estimatedDecl = estimateMagneticDeclination(activeGps.latitude, activeGps.longitude);
       setNmeaConfig((prev) => {
         if (Math.abs(prev.magVariation - estimatedDecl) > 0.05) {
           return { ...prev, magVariation: estimatedDecl };
@@ -246,7 +251,7 @@ export default function App() {
         return prev;
       });
     }
-  }, [gps.latitude, gps.longitude]);
+  }, [activeGps.latitude, activeGps.longitude]);
 
   const handleSetManualGps = (lat: number, lon: number) => {
     setGpsData((prev) => ({
@@ -276,7 +281,7 @@ export default function App() {
         activeTab={activeTab}
         onTabChange={setActiveTab}
         serialStatus={serialStatus}
-        hasRealGps={hasRealGps}
+        hasRealGps={activeHasRealGps}
         hasRealCompass={hasRealCompass}
         isNightMode={isNightMode}
         onToggleNightMode={() => setIsNightMode(!isNightMode)}
@@ -337,7 +342,7 @@ export default function App() {
         {/* Tab 0: GPS Status & Multi-Constellation Sky View */}
         <div className={activeTab === 'gps' ? 'flex flex-col gap-6 animate-fadeIn' : 'hidden'}>
           <GpsStatusTab
-            gps={gps}
+            gps={activeGps}
             compass={compass}
             magVariation={nmeaConfig.magVariation}
             gnssState={gnssState}
@@ -347,7 +352,7 @@ export default function App() {
             onUnitSystemChange={setGnssUnitSystem}
             onRequestGps={requestGpsFix}
             isGpsAcquiring={isGpsAcquiring}
-            hasRealGps={hasRealGps}
+            hasRealGps={activeHasRealGps}
             isNightMode={isNightMode}
           />
         </div>
@@ -359,11 +364,11 @@ export default function App() {
             <div className="lg:col-span-5 w-full">
               <CompassDial
                 compass={compass}
-                gps={gps}
+                gps={activeGps}
                 headingSource={headingSource}
                 onSourceChange={setHeadingSource}
                 hasRealCompass={hasRealCompass}
-                hasRealGps={hasRealGps}
+                hasRealGps={activeHasRealGps}
                 isManualHeading={isManualHeading}
                 onManualHeadingChange={setHeadingManual}
                 onResetManual={resetToSensorHeading}
@@ -381,9 +386,9 @@ export default function App() {
             {/* Lower/Right: Marine GNSS / GPS Position Cluster */}
             <div className="lg:col-span-7 w-full flex flex-col gap-6">
               <MarineGpsData
-                gps={gps}
+                gps={activeGps}
                 magVariation={nmeaConfig.magVariation}
-                hasRealGps={hasRealGps}
+                hasRealGps={activeHasRealGps}
                 isGpsAcquiring={isGpsAcquiring}
                 gpsError={gpsError}
                 gpsPermissionState={gpsPermissionState}
@@ -398,7 +403,7 @@ export default function App() {
         {/* Tab 2: Marine Route & Waypoint Navigation & Offline Chart */}
         <div className={activeTab === 'route' ? 'flex flex-col gap-6 animate-fadeIn' : 'hidden'}>
           <RouteNavigationTab
-            gps={gps}
+            gps={activeGps}
             compass={compass}
             isNightMode={isNightMode}
             onNavSessionChange={setActiveNavSession}
@@ -408,7 +413,7 @@ export default function App() {
         {/* Tab 3: NMEA 0183 Output */}
         <div className={activeTab === 'transmit' ? 'flex flex-col gap-6 animate-fadeIn' : 'hidden'}>
           <NmeaTransmitter
-            gps={gps}
+            gps={activeGps}
             compass={compass}
             config={nmeaConfig}
             onConfigChange={setNmeaConfig}
@@ -439,7 +444,7 @@ export default function App() {
               Latitude
             </span>
             <span className="text-xl sm:text-2xl font-mono text-white font-bold tracking-tight">
-              {formatMarineDDM(gps.latitude, false)}
+              {formatMarineDDM(activeGps.latitude, false)}
             </span>
           </div>
 
@@ -448,7 +453,7 @@ export default function App() {
               Longitude
             </span>
             <span className="text-xl sm:text-2xl font-mono text-white font-bold tracking-tight">
-              {formatMarineDDM(gps.longitude, true)}
+              {formatMarineDDM(activeGps.longitude, true)}
             </span>
           </div>
 
@@ -457,7 +462,7 @@ export default function App() {
               Altitude
             </span>
             <span className="text-xl sm:text-2xl font-mono text-slate-300 font-bold tracking-tight">
-              {gps.altitude !== null ? `${gps.altitude.toFixed(1)}m` : '---.-m'}{' '}
+              {activeGps.altitude !== null ? `${activeGps.altitude.toFixed(1)}m` : '---.-m'}{' '}
               <span className="text-xs text-slate-500 font-normal">MSL</span>
             </span>
           </div>
@@ -470,12 +475,16 @@ export default function App() {
             </div>
             <div className="flex items-center gap-2">
               <div className={`px-2.5 py-1 rounded text-xs font-bold font-mono flex items-center gap-1.5 border ${
-                hasRealGps 
+                activeHasRealGps 
                   ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300' 
                   : 'bg-amber-950/80 border-amber-500/50 text-amber-300'
               }`}>
-                <span className={`w-1.5 h-1.5 rounded-full ${hasRealGps ? 'bg-emerald-400' : 'bg-amber-400'} animate-pulse`} />
-                <span>{hasRealGps ? 'GPS: LOCKED' : 'GPS: SEARCHING'}</span>
+                <span className={`w-1.5 h-1.5 rounded-full ${activeHasRealGps ? 'bg-emerald-400' : 'bg-amber-400'} animate-pulse`} />
+                <span>
+                  {activeHasRealGps
+                    ? `GPS: LOCKED${gnssConstellationMode !== 'AUTO' ? ` (${gnssConstellationMode})` : ''}`
+                    : 'GPS: SEARCHING'}
+                </span>
               </div>
 
               <div className="px-2.5 py-1 bg-slate-800 border border-slate-700 rounded text-slate-300 text-xs font-bold font-mono">
