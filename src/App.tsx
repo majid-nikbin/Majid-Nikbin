@@ -6,12 +6,16 @@ import {
   HeadingSource, 
   NmeaConfig, 
   SerialPortStatus, 
-  NavigationSession 
+  NavigationSession,
+  GnssConstellationMode,
+  GnssUnitSystem
 } from './types';
 import { useSensors } from './hooks/useSensors';
+import { useGnssStatus } from './hooks/useGnssStatus';
 import { serialService } from './services/serialService';
 import { getLicenseStatus, syncTrialWithServer, OFFICIAL_SUPPORT_EMAIL } from './services/licenseService';
 import { Header, ActiveTab } from './components/Header';
+import { GpsStatusTab } from './components/GpsStatusTab';
 import { CompassDial } from './components/CompassDial';
 import { MarineGpsData } from './components/MarineGpsData';
 import { RouteNavigationTab } from './components/RouteNavigationTab';
@@ -28,6 +32,39 @@ export default function App() {
   const [licenseStatus, setLicenseStatus] = useState(() => getLicenseStatus());
   const [showAboutModal, setShowAboutModal] = useState<boolean>(false);
   const [exitToast, setExitToast] = useState<string | null>(null);
+
+  // GPS Status Tab preferences (persisted)
+  const [gnssConstellationMode, setGnssConstellationMode] = useState<GnssConstellationMode>(() => {
+    try {
+      const saved = localStorage.getItem('mariner_gnss_constellation_mode');
+      if (saved === 'AUTO' || saved === 'GPS' || saved === 'GAL' || saved === 'BEIDOU' || saved === 'GLONASS') {
+        return saved;
+      }
+    } catch {}
+    return 'AUTO';
+  });
+
+  const [gnssUnitSystem, setGnssUnitSystem] = useState<GnssUnitSystem>(() => {
+    try {
+      const saved = localStorage.getItem('mariner_gnss_unit_system');
+      if (saved === 'metric' || saved === 'imperial' || saved === 'nautical') {
+        return saved;
+      }
+    } catch {}
+    return 'metric';
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('mariner_gnss_constellation_mode', gnssConstellationMode);
+    } catch {}
+  }, [gnssConstellationMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('mariner_gnss_unit_system', gnssUnitSystem);
+    } catch {}
+  }, [gnssUnitSystem]);
 
   // Active navigation session state tracked at root level
   const [activeNavSession, setActiveNavSession] = useState<NavigationSession | null>(() => {
@@ -190,6 +227,14 @@ export default function App() {
     setGpsData,
   } = useSensors(nmeaConfig.magVariation, nmeaConfig.headingCorrection || 0);
 
+  // Multi-constellation GNSS status & sky-view telemetry
+  const gnssState = useGnssStatus(
+    gps,
+    compass,
+    gnssConstellationMode,
+    activeTab === 'gps'
+  );
+
   // Automatically calculate regional magnetic declination based on GPS position
   useEffect(() => {
     if (gps.latitude !== null && gps.longitude !== null) {
@@ -288,6 +333,24 @@ export default function App() {
             </div>
           </div>
         )}
+
+        {/* Tab 0: GPS Status & Multi-Constellation Sky View */}
+        <div className={activeTab === 'gps' ? 'flex flex-col gap-6 animate-fadeIn' : 'hidden'}>
+          <GpsStatusTab
+            gps={gps}
+            compass={compass}
+            magVariation={nmeaConfig.magVariation}
+            gnssState={gnssState}
+            constellationMode={gnssConstellationMode}
+            onConstellationModeChange={setGnssConstellationMode}
+            unitSystem={gnssUnitSystem}
+            onUnitSystemChange={setGnssUnitSystem}
+            onRequestGps={requestGpsFix}
+            isGpsAcquiring={isGpsAcquiring}
+            hasRealGps={hasRealGps}
+            isNightMode={isNightMode}
+          />
+        </div>
 
         {/* Tab 1: Navigation View */}
         <div className={activeTab === 'nav' ? 'flex flex-col gap-6 animate-fadeIn' : 'hidden'}>

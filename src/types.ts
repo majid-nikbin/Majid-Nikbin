@@ -162,3 +162,59 @@ export interface WorkingAreaRecord {
   downloadedAt: number;
 }
 
+export type GnssConstellation =
+  | 'GPS'
+  | 'GLONASS'
+  | 'GALILEO'
+  | 'BEIDOU'
+  | 'QZSS'
+  | 'SBAS'
+  | 'IRNSS'
+  | 'UNKNOWN';
+
+export type GnssConstellationMode = 'AUTO' | 'GPS' | 'GAL' | 'BEIDOU' | 'GLONASS';
+
+export type GnssUnitSystem = 'metric' | 'imperial' | 'nautical';
+
+export type SkyOrientationMode = 'heading' | 'north';
+
+export interface GnssSatellite {
+  svid: number;
+  constellation: GnssConstellation;
+  azimuth: number; // 0 - 360 deg
+  elevation: number; // 0 - 90 deg
+  cn0: number; // dB-Hz
+  usedInFix: boolean;
+  hasEphemeris: boolean;
+  hasAlmanac: boolean;
+  band: string; // e.g., L1, L5, E1, E5a, B1, G1
+}
+
+export interface GnssDopData {
+  pdop: number | null;
+  hdop: number | null;
+  vdop: number | null;
+}
+
+export interface GnssHardwareSensors {
+  magTotalUt: number | null;
+  magHorizUt: number | null;
+  accelG: number | null;
+  lux: number | null;
+}
+
+export interface GnssBatteryInfo {
+  level: number | null;
+  voltageV: number | null;
+  tempC: number | null;
+}
+
+export interface GnssConstellationFix {
+  latitude: number;
+  longitude: number;
+  altitudeMsl: number | null;
+  hdop: number | null;
+  timestamp: number;
+}
+
+

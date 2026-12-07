@@ -7,6 +7,7 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     private LocalAssetServer localServer;
     private MarinerNativeStorage nativeStorage;
+    private MarinerGnssBridge gnssBridge;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -18,15 +19,20 @@ public class MainActivity extends BridgeActivity {
 
         try {
             nativeStorage = new MarinerNativeStorage(this);
+            gnssBridge = new MarinerGnssBridge(this);
             WebView webView = getBridge().getWebView();
             if (webView != null) {
                 webView.addJavascriptInterface(nativeStorage, "MarinerNativeStorage");
+                webView.addJavascriptInterface(gnssBridge, "MarinerGnssBridge");
             }
         } catch (Exception ignored) {}
     }
 
     @Override
     public void onDestroy() {
+        if (gnssBridge != null) {
+            gnssBridge.stopGnssTracking();
+        }
         if (localServer != null) {
             localServer.stop();
         }

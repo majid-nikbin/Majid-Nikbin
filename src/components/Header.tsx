@@ -27,7 +27,8 @@ import {
   ShieldAlert,
   Play,
   Clock,
-  RotateCcw
+  RotateCcw,
+  Satellite
 } from 'lucide-react';
 import { SerialPortStatus } from '../types';
 import { 
@@ -49,7 +50,7 @@ import { Browser } from '@capacitor/browser';
 import { App as CapApp } from '@capacitor/app';
 import { APP_VERSION, APP_BUILD } from '../config/version';
 
-export type ActiveTab = 'nav' | 'route' | 'transmit' | 'monitor' | 'drivers';
+export type ActiveTab = 'gps' | 'nav' | 'route' | 'transmit' | 'monitor' | 'drivers';
 
 interface HeaderProps {
   activeTab: ActiveTab;
@@ -316,12 +317,28 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Center: Navigation Tabs */}
-        <nav className="grid grid-cols-4 md:flex items-center gap-1 sm:gap-1.5 bg-slate-900/90 p-1 rounded-xl border border-slate-800 w-full md:w-auto">
+        <nav className="grid grid-cols-5 md:flex items-center gap-1 sm:gap-1.5 bg-slate-900/90 p-1 rounded-xl border border-slate-800 w-full md:w-auto">
+          <button
+            id="tab-btn-gps"
+            type="button"
+            onClick={() => onTabChange('gps')}
+            className={`flex items-center justify-center gap-1 sm:gap-2 px-1 sm:px-3.5 py-2 rounded-lg text-[11px] sm:text-xs font-bold font-mono transition-all select-none whitespace-nowrap shrink-0 min-w-0 ${
+              activeTab === 'gps'
+                ? isNightMode
+                  ? 'bg-red-900/80 text-white border border-red-700 shadow-sm'
+                  : 'bg-cyan-500 text-slate-950 shadow-md shadow-cyan-950 font-black'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+            }`}
+          >
+            <Satellite className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">GPS</span>
+          </button>
+
           <button
             id="tab-btn-nav"
             type="button"
             onClick={() => onTabChange('nav')}
-            className={`flex items-center justify-center gap-1 sm:gap-2 px-1.5 sm:px-3.5 py-2 rounded-lg text-[11px] sm:text-xs font-bold font-mono transition-all select-none min-w-0 ${
+            className={`flex items-center justify-center gap-1 sm:gap-2 px-1 sm:px-3.5 py-2 rounded-lg text-[11px] sm:text-xs font-bold font-mono transition-all select-none whitespace-nowrap shrink-0 min-w-0 ${
               activeTab === 'nav'
                 ? isNightMode
                   ? 'bg-red-900/80 text-white border border-red-700 shadow-sm'
