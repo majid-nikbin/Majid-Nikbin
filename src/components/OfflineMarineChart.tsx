@@ -86,7 +86,6 @@ import {
   preCacheAreaTiles,
   preCacheCurrentViewport,
   subscribeTileCacheUpdates,
-  autoDownloadGlobalMarineOverview,
   updateGlobalMarineMap
 } from '../utils/marineTileLoader';
 import {
@@ -113,6 +112,7 @@ interface OfflineMarineChartProps {
   onStopNavigation?: () => void;
   headingMode?: 'gps' | 'compass';
   onHeadingModeChange?: (mode: 'gps' | 'compass') => void;
+  isActive?: boolean;
 }
 
 export const OfflineMarineChart: React.FC<OfflineMarineChartProps> = ({
@@ -131,6 +131,7 @@ export const OfflineMarineChart: React.FC<OfflineMarineChartProps> = ({
   onStopNavigation,
   headingMode: headingModeProp,
   onHeadingModeChange: onHeadingModeChangeProp,
+  isActive = true,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -352,27 +353,19 @@ export const OfflineMarineChart: React.FC<OfflineMarineChartProps> = ({
     } catch (e) {}
   }, [liveProvider]);
 
-  // Subscribe to Persistent Tile Cache Updates & Silent Auto Background Caching
+  // Subscribe to Persistent Tile Cache Updates only when chart is active (avoids startup WebView memory spikes)
   useEffect(() => {
+    if (!isActive) return;
     const updateStats = () => {
       getCachedTileStats().then(setCacheStats);
     };
     updateStats();
     const unsub = subscribeTileCacheUpdates(updateStats);
 
-    // Silently auto-cache global marine overview (zoom 1-5, all global oceans & shipping lanes)
-    // in background so user has 100% offline access anywhere in the world!
-    const timer = setTimeout(() => {
-      autoDownloadGlobalMarineOverview('google_terrain')
-        .then(() => getCachedTileStats().then(setCacheStats))
-        .catch(() => {});
-    }, 2500);
-
     return () => {
       unsub();
-      clearTimeout(timer);
     };
-  }, []);
+  }, [isActive]);
 
   const [isUpdatingMap, setIsUpdatingMap] = useState<boolean>(false);
   const [updateProgress, setUpdateProgress] = useState<{ done: number; total: number } | null>(null);
@@ -2268,8 +2261,9 @@ function drawSmoothPolygon(
     triggerTileRedraw
   ]);
 
-  // Request Animation Loop
+  // Request Animation Loop (only runs while Chart tab is visible)
   useEffect(() => {
+    if (!isActive) return;
     let animationFrameId: number;
 
     const loop = () => {
@@ -2282,10 +2276,11 @@ function drawSmoothPolygon(
     return () => {
       cancelAnimationFrame(animationFrameId);
     };
-  }, [renderChart]);
+  }, [renderChart, isActive]);
 
-  // Resize canvas when container size changes
+  // Resize canvas when container size changes or chart tab becomes active
   useEffect(() => {
+    if (!isActive) return;
     const handleResize = () => {
       const canvas = canvasRef.current;
       const container = containerRef.current;
@@ -2336,7 +2331,7 @@ function drawSmoothPolygon(
       resizeObserver.disconnect();
       window.removeEventListener('resize', handleResize);
     };
-  }, [isFullscreen]);
+  }, [isFullscreen, isActive]);
 
   // Mouse Pan / Zoom Handlers
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {

@@ -63,6 +63,7 @@ interface RouteNavigationTabProps {
   compass: CompassData;
   isNightMode?: boolean;
   onNavSessionChange?: (session: NavigationSession) => void;
+  isActive?: boolean;
 }
 
 const STORAGE_KEY_ROUTES = 'mariner_pro_marine_routes_v4';
@@ -75,6 +76,7 @@ export const RouteNavigationTab: React.FC<RouteNavigationTabProps> = ({
   compass,
   isNightMode = false,
   onNavSessionChange,
+  isActive = true,
 }) => {
   // Routes State loaded from LocalStorage (Defaults to only one route: "Route 1" with 0 waypoints)
   const [routes, setRoutes] = useState<MarineRoute[]>(() => {
@@ -1372,6 +1374,7 @@ export const RouteNavigationTab: React.FC<RouteNavigationTabProps> = ({
           onStopNavigation={handleStopNavigation}
           headingMode={headingMode}
           onHeadingModeChange={handleHeadingModeChange}
+          isActive={isActive}
         />
       </div>
 

@@ -6,8 +6,8 @@
  * Format decimal degrees to Marine standard DDM (Degrees Decimal Minutes)
  * e.g., 27.20575 -> 27° 12.345' N
  */
-export function formatMarineDDM(val: number | null, isLongitude: boolean): string {
-  if (val === null || isNaN(val)) return '--° --.---' + (isLongitude ? ' E' : ' N');
+export function formatMarineDDM(val: number | null | undefined, isLongitude: boolean): string {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return '--° --.---' + (isLongitude ? ' E' : ' N');
   
   const hemisphere = isLongitude
     ? val >= 0 ? 'E' : 'W'
@@ -30,8 +30,8 @@ export function formatMarineDDM(val: number | null, isLongitude: boolean): strin
  * Format decimal degrees to DMS (Degrees Minutes Seconds)
  * e.g., 27.20575 -> 27° 12' 20.7" N
  */
-export function formatMarineDMS(val: number | null, isLongitude: boolean): string {
-  if (val === null || isNaN(val)) return `--° --' --.-"` + (isLongitude ? ' E' : ' N');
+export function formatMarineDMS(val: number | null | undefined, isLongitude: boolean): string {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return `--° --' --.-"` + (isLongitude ? ' E' : ' N');
 
   const hemisphere = isLongitude
     ? val >= 0 ? 'E' : 'W'
@@ -56,8 +56,8 @@ export function formatMarineDMS(val: number | null, isLongitude: boolean): strin
 /**
  * Format decimal degrees directly
  */
-export function formatMarineDD(val: number | null, isLongitude: boolean): string {
-  if (val === null || isNaN(val)) return '---.------°';
+export function formatMarineDD(val: number | null | undefined, isLongitude: boolean): string {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return '---.------°';
   const hemisphere = isLongitude ? (val >= 0 ? 'E' : 'W') : (val >= 0 ? 'N' : 'S');
   return `${Math.abs(val).toFixed(6)}° ${hemisphere}`;
 }
@@ -82,6 +82,7 @@ export function msToKmh(ms: number | null): number | null {
  * Convert heading degree (0-360) into 16-wind cardinal direction abbreviation
  */
 export function headingToCardinal(deg: number): string {
+  if (typeof deg !== 'number' || !Number.isFinite(deg)) return 'N';
   const normalized = ((deg % 360) + 360) % 360;
   const cardinals = [
     'N', 'NNE', 'NE', 'ENE',
@@ -96,8 +97,8 @@ export function headingToCardinal(deg: number): string {
 /**
  * Format heading to 3 digits padded (e.g. 045°, 002°)
  */
-export function formatHeadingDeg(deg: number | null): string {
-  if (deg === null || isNaN(deg)) return '---°';
+export function formatHeadingDeg(deg: number | null | undefined): string {
+  if (typeof deg !== 'number' || !Number.isFinite(deg)) return '---°';
   const normalized = ((Math.round(deg) % 360) + 360) % 360;
   return `${normalized.toString().padStart(3, '0')}°`;
 }

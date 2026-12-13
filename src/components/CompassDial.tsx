@@ -84,6 +84,9 @@ export const CompassDial: React.FC<CompassDialProps> = ({
 
   useEffect(() => {
     let animId: number;
+    if (dialSvgRef.current) {
+      dialSvgRef.current.style.transform = `rotate(${currentAngleRef.current}deg)`;
+    }
     const animateRotation = () => {
       const target = targetAngleRef.current;
       const diff = shortestAngleDiff(target, currentAngleRef.current);
@@ -440,7 +443,6 @@ export const CompassDial: React.FC<CompassDialProps> = ({
           ref={dialSvgRef}
           viewBox="-160 -160 320 320"
           className="w-full h-full transform will-change-transform"
-          style={{ transform: `rotate(${-activeHeading}deg)` }}
         >
           {/* Outer Ring & Crosshair Grid */}
           <circle cx="0" cy="0" r="148" fill="none" stroke="#1e293b" strokeWidth="1" />

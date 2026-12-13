@@ -83,6 +83,7 @@ export default function App() {
   const lastBackPressTime = useRef<number>(0);
   const activeTabRef = useRef<ActiveTab>(activeTab);
   const showAboutModalRef = useRef<boolean>(showAboutModal);
+  const activeNavSessionRef = useRef<NavigationSession | null>(activeNavSession);
 
   useEffect(() => {
     activeTabRef.current = activeTab;
@@ -91,6 +92,10 @@ export default function App() {
   useEffect(() => {
     showAboutModalRef.current = showAboutModal;
   }, [showAboutModal]);
+
+  useEffect(() => {
+    activeNavSessionRef.current = activeNavSession;
+  }, [activeNavSession]);
 
   // Synchronize trial days and license validation with server and multi-tier store
   useEffect(() => {
@@ -118,7 +123,7 @@ export default function App() {
         return true; // allow exit
       } else {
         lastBackPressTime.current = now;
-        const navNote = activeNavSession?.isNavigating ? ' (Navigation session active)' : '';
+        const navNote = activeNavSessionRef.current?.isNavigating ? ' (Navigation session active)' : '';
         setExitToast(`Press BACK again to exit Mariner Pro${navNote}`);
         setTimeout(() => setExitToast(null), 2500);
         return false;
@@ -170,7 +175,7 @@ export default function App() {
       }
       window.removeEventListener('popstate', handlePopState);
     };
-  }, [activeNavSession]);
+  }, []);
 
   // Default NMEA Output Configuration
   const [nmeaConfig, setNmeaConfig] = useState<NmeaConfig>({
@@ -317,7 +322,7 @@ export default function App() {
                   <span className="text-amber-300 font-bold underline underline-offset-2">
                     {activeNavSession.targetWaypoint?.name || 'Active Waypoint'}
                   </span>
-                  {activeNavSession.distanceNm !== null && (
+                  {typeof activeNavSession.distanceNm === 'number' && Number.isFinite(activeNavSession.distanceNm) && (
                     <span className="text-xs text-slate-300 font-normal font-mono">
                       • {activeNavSession.distanceNm.toFixed(1)} NM • BRG {formatHeadingDeg(activeNavSession.bearingDeg)}
                     </span>
@@ -407,6 +412,7 @@ export default function App() {
             compass={compass}
             isNightMode={isNightMode}
             onNavSessionChange={setActiveNavSession}
+            isActive={activeTab === 'route'}
           />
         </div>
 
@@ -462,7 +468,9 @@ export default function App() {
               Altitude
             </span>
             <span className="text-xl sm:text-2xl font-mono text-slate-300 font-bold tracking-tight">
-              {activeGps.altitude !== null ? `${activeGps.altitude.toFixed(1)}m` : '---.-m'}{' '}
+              {typeof activeGps.altitude === 'number' && Number.isFinite(activeGps.altitude)
+                ? `${activeGps.altitude.toFixed(1)}m`
+                : '---.-m'}{' '}
               <span className="text-xs text-slate-500 font-normal">MSL</span>
             </span>
           </div>

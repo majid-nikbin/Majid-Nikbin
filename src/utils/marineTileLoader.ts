@@ -93,14 +93,16 @@ export const TILE_CACHE_NAME = 'mariner_live_tiles_v2';
 const WORKING_AREAS_STORAGE_KEY = 'mariner_working_areas_v1';
 const CUSTOM_TILE_STORAGE_KEY = 'mariner_custom_tile_url_v1';
 
-// Large high-speed memory cache for instant 60 FPS drawing
+// Mobile-safe high-speed LRU memory cache for active viewport rendering
 const TILE_MEMORY_CACHE = new Map<string, HTMLImageElement>();
+const TILE_BLOB_URLS = new Map<string, string>();
 const PENDING_REQUESTS = new Set<string>();
-const MAX_MEMORY_CACHE = 4000;
+const MAX_MEMORY_CACHE = 240;
 
 // Set of URLs known to be in persistent cache
 const CACHED_URLS_SET = new Set<string>();
 let isCacheIndexLoaded = false;
+let cacheIndexPromise: Promise<void> | null = null;
 let globalCacheInstance: Cache | null = null;
 
 // Cache event subscribers
@@ -120,25 +122,50 @@ function notifyCacheUpdated() {
   });
 }
 
-// Initialize persistent cache index in background
-async function initCacheIndex() {
-  if (isCacheIndexLoaded) return;
-  if (typeof window === 'undefined' || !('caches' in window)) return;
-  try {
-    globalCacheInstance = await caches.open(TILE_CACHE_NAME);
-    const keys = await globalCacheInstance.keys();
-    keys.forEach(req => CACHED_URLS_SET.add(req.url));
-    isCacheIndexLoaded = true;
-  } catch {}
+function releaseMemoryTile(key: string) {
+  const existingImg = TILE_MEMORY_CACHE.get(key);
+  if (existingImg) {
+    existingImg.onload = null;
+    existingImg.onerror = null;
+    existingImg.src = '';
+    TILE_MEMORY_CACHE.delete(key);
+  }
+  const blobUrl = TILE_BLOB_URLS.get(key);
+  if (blobUrl) {
+    try { URL.revokeObjectURL(blobUrl); } catch {}
+    TILE_BLOB_URLS.delete(key);
+  }
 }
 
-if (typeof window !== 'undefined') {
-  initCacheIndex().then(() => {
-    // Silently pre-cache global vector nautical overview map (zoom 1-5) in background at program startup
-    setTimeout(() => {
-      autoDownloadGlobalMarineOverview('google_terrain');
-    }, 1200);
-  });
+function storeMemoryTile(key: string, img: HTMLImageElement, blobUrl?: string) {
+  if (TILE_MEMORY_CACHE.has(key)) {
+    releaseMemoryTile(key);
+  }
+  while (TILE_MEMORY_CACHE.size >= MAX_MEMORY_CACHE) {
+    const oldestKey = TILE_MEMORY_CACHE.keys().next().value;
+    if (!oldestKey) break;
+    releaseMemoryTile(oldestKey);
+  }
+  TILE_MEMORY_CACHE.set(key, img);
+  if (blobUrl) {
+    TILE_BLOB_URLS.set(key, blobUrl);
+  }
+}
+
+// Initialize persistent cache index lazily without saturating startup network/GPU
+async function initCacheIndex() {
+  if (isCacheIndexLoaded) return;
+  if (cacheIndexPromise) return cacheIndexPromise;
+  if (typeof window === 'undefined' || !('caches' in window)) return;
+  cacheIndexPromise = (async () => {
+    try {
+      globalCacheInstance = await caches.open(TILE_CACHE_NAME);
+      const keys = await globalCacheInstance.keys();
+      keys.forEach(req => CACHED_URLS_SET.add(req.url));
+      isCacheIndexLoaded = true;
+    } catch {}
+  })();
+  return cacheIndexPromise;
 }
 
 export function getSavedCustomTileUrl(): string {
@@ -248,13 +275,13 @@ function loadTileFromCacheDirectly(
           const objUrl = URL.createObjectURL(blob);
           const offlineImg = new Image();
           offlineImg.onload = () => {
-            TILE_MEMORY_CACHE.set(key, offlineImg);
+            storeMemoryTile(key, offlineImg, objUrl);
             PENDING_REQUESTS.delete(key);
             if (onLoaded) onLoaded();
           };
           offlineImg.onerror = () => {
             PENDING_REQUESTS.delete(key);
-            URL.revokeObjectURL(objUrl);
+            try { URL.revokeObjectURL(objUrl); } catch {}
           };
           offlineImg.src = objUrl;
         }).catch(() => {
@@ -296,9 +323,11 @@ function requestTileImage(
   onLoaded?: () => void,
   fallbackUrl?: string
 ): HTMLImageElement | null {
-  // 1. Instant Memory Cache check
+  // 1. Instant Memory Cache check (LRU touch)
   const cachedImg = TILE_MEMORY_CACHE.get(key);
   if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
+    TILE_MEMORY_CACHE.delete(key);
+    TILE_MEMORY_CACHE.set(key, cachedImg);
     return cachedImg;
   }
 
@@ -308,13 +337,9 @@ function requestTileImage(
   }
   PENDING_REQUESTS.add(key);
 
-  // Evict oldest entries if cache exceeds limit
-  if (TILE_MEMORY_CACHE.size >= MAX_MEMORY_CACHE) {
-    const iter = TILE_MEMORY_CACHE.keys();
-    for (let i = 0; i < 100; i++) {
-      const first = iter.next().value;
-      if (first) TILE_MEMORY_CACHE.delete(first);
-    }
+  // Lazy-load cache index on first actual chart render
+  if (!isCacheIndexLoaded) {
+    initCacheIndex();
   }
 
   // 3. ZERO-DELAY OFFLINE CHECK:
@@ -336,7 +361,7 @@ function requestTileImage(
   img.onload = () => {
     if (isDone) return;
     isDone = true;
-    TILE_MEMORY_CACHE.set(key, img);
+    storeMemoryTile(key, img);
     PENDING_REQUESTS.delete(key);
     if (onLoaded) onLoaded();
     // Silently auto-cache every viewed tile into persistent offline CacheStorage
@@ -382,6 +407,9 @@ export function renderLiveMapTiles(
   onTileLoaded: () => void,
   showSeamarks: boolean = true
 ) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
+  if (!Number.isFinite(zoom) || zoom <= 0) return;
+
   const providerOpt = LIVE_TILE_PROVIDERS.find(p => p.id === provider);
   const maxZ = providerOpt ? providerOpt.maxZoom : 20;
   const continuousZ = 3.8137 + Math.log2(zoom);
@@ -555,6 +583,8 @@ export function renderOpenSeaMapOverlay(
   height: number,
   onTileLoaded: () => void
 ) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
+  if (!Number.isFinite(zoom) || zoom <= 0) return;
   const continuousZ = 3.8137 + Math.log2(zoom);
   const z = Math.max(8, Math.min(18, Math.round(continuousZ)));
   if (z < 8) return; // Seamarks are only defined for zoom >= 8
@@ -702,7 +732,9 @@ export async function clearTileCache(): Promise<boolean> {
   try {
     if (typeof window !== 'undefined' && 'caches' in window) {
       await caches.delete(TILE_CACHE_NAME);
+      Array.from(TILE_MEMORY_CACHE.keys()).forEach(releaseMemoryTile);
       TILE_MEMORY_CACHE.clear();
+      TILE_BLOB_URLS.clear();
       PENDING_REQUESTS.clear();
       CACHED_URLS_SET.clear();
       localStorage.removeItem(WORKING_AREAS_STORAGE_KEY);
@@ -916,7 +948,7 @@ export async function autoDownloadGlobalMarineOverview(
     let done = 0;
 
     const cache = await caches.open(TILE_CACHE_NAME);
-    const CONCURRENCY = 14;
+    const CONCURRENCY = 4;
     let cursor = 0;
 
     const worker = async () => {

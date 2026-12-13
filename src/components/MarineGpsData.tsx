@@ -239,17 +239,17 @@ export const MarineGpsData: React.FC<MarineGpsDataProps> = ({
         <div className="p-3 bg-slate-900 rounded-xl border border-slate-700 flex flex-col">
           <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Speed (SOG)</span>
           <span className="text-lg font-mono font-bold text-cyan-400 mt-1">
-            {gps.speedKnots !== null ? gps.speedKnots.toFixed(1) : '0.0'} <span className="text-xs text-slate-400 font-normal">kts</span>
+            {typeof gps.speedKnots === 'number' && Number.isFinite(gps.speedKnots) ? gps.speedKnots.toFixed(1) : '0.0'} <span className="text-xs text-slate-400 font-normal">kts</span>
           </span>
           <span className="text-[10px] text-slate-500 font-mono">
-            {gps.speedKmh !== null ? `${gps.speedKmh.toFixed(1)} km/h` : '0.0 km/h'}
+            {typeof gps.speedKmh === 'number' && Number.isFinite(gps.speedKmh) ? `${gps.speedKmh.toFixed(1)} km/h` : '0.0 km/h'}
           </span>
         </div>
 
         <div className="p-3 bg-slate-900 rounded-xl border border-slate-700 flex flex-col">
           <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Track (COG)</span>
           <span className="text-lg font-mono font-bold text-white mt-1">
-            {gps.heading !== null ? `${gps.heading.toFixed(1)}°` : '---.-°'}
+            {typeof gps.heading === 'number' && Number.isFinite(gps.heading) ? `${gps.heading.toFixed(1)}°` : '---.-°'}
           </span>
           <span className="text-[10px] text-slate-500 font-mono">
             Var: {magVariation >= 0 ? `+${magVariation.toFixed(1)}°E` : `${magVariation.toFixed(1)}°W`}
@@ -269,10 +269,10 @@ export const MarineGpsData: React.FC<MarineGpsDataProps> = ({
         <div className="p-3 bg-slate-900 rounded-xl border border-slate-700 flex flex-col">
           <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Precision / Accuracy</span>
           <span className="text-lg font-mono font-bold text-slate-200 mt-1">
-            {gps.accuracy !== null ? `±${gps.accuracy.toFixed(1)}m` : '--'}
+            {typeof gps.accuracy === 'number' && Number.isFinite(gps.accuracy) ? `±${gps.accuracy.toFixed(1)}m` : '--'}
           </span>
           <span className="text-[10px] text-slate-500 font-mono">
-            HDOP: {gps.hdop > 0 ? gps.hdop.toFixed(1) : '--'}
+            HDOP: {typeof gps.hdop === 'number' && Number.isFinite(gps.hdop) && gps.hdop > 0 ? gps.hdop.toFixed(1) : '--'}
           </span>
         </div>
       </div>

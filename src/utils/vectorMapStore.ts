@@ -148,42 +148,48 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
+let vectorInitPromise: Promise<VectorMapMeta> | null = null;
+
 /**
  * Initializes and verifies vector map data storage in IndexedDB.
  * On first launch, automatically seeds the complete vector dataset into IndexedDB.
  */
 export async function initVectorMapStore(): Promise<VectorMapMeta> {
-  try {
-    const db = await openDB();
+  if (vectorInitPromise) return vectorInitPromise;
+  vectorInitPromise = (async () => {
+    try {
+      const db = await openDB();
 
-    // Check if meta exists
-    const storedMeta = await new Promise<VectorMapMeta | undefined>((resolve) => {
-      const tx = db.transaction(STORE_META, 'readonly');
-      const store = tx.objectStore(STORE_META);
-      const req = store.get(META_KEY);
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(undefined);
-    });
+      // Check if meta exists
+      const storedMeta = await new Promise<VectorMapMeta | undefined>((resolve) => {
+        const tx = db.transaction(STORE_META, 'readonly');
+        const store = tx.objectStore(STORE_META);
+        const req = store.get(META_KEY);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(undefined);
+      });
 
-    if (storedMeta && storedMeta.isOfflineReady) {
-      // Load stored meta and verify layers exist
-      cachedMeta = {
-        ...storedMeta,
-        storageType: 'IndexedDB'
-      };
+      if (storedMeta && storedMeta.isOfflineReady) {
+        // Load stored meta and verify layers exist
+        cachedMeta = {
+          ...storedMeta,
+          storageType: 'IndexedDB'
+        };
+        notifyMetaUpdated();
+        return cachedMeta;
+      }
+
+      // First time install: persist complete dataset into IndexedDB
+      await seedVectorMapToDB(db);
+      return cachedMeta;
+    } catch (err) {
+      console.warn('[VectorStore] IndexedDB fallback to memory cache:', err);
+      cachedMeta.storageType = 'Memory';
       notifyMetaUpdated();
       return cachedMeta;
     }
-
-    // First time install: persist complete dataset into IndexedDB
-    await seedVectorMapToDB(db);
-    return cachedMeta;
-  } catch (err) {
-    console.warn('[VectorStore] IndexedDB fallback to memory cache:', err);
-    cachedMeta.storageType = 'Memory';
-    notifyMetaUpdated();
-    return cachedMeta;
-  }
+  })();
+  return vectorInitPromise;
 }
 
 /**

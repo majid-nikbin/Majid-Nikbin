@@ -133,9 +133,10 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
     setBrowserPreviewEnabled,
   } = gnssState;
 
-  const activeHeading = Math.round(compass.trueHeading) % 360;
-  const activeCardinal = headingToCardinal(compass.trueHeading);
-  const skyRotation = skyOrientation === 'heading' ? -compass.trueHeading : 0;
+  const safeTrueHeading = Number.isFinite(compass.trueHeading) ? compass.trueHeading : 0;
+  const activeHeading = ((Math.round(safeTrueHeading) % 360) + 360) % 360;
+  const activeCardinal = headingToCardinal(safeTrueHeading);
+  const skyRotation = skyOrientation === 'heading' ? -safeTrueHeading : 0;
 
   // Sky circle geometry (360x360 viewBox, center 180,180, horizon radius 142)
   const cx = 180;
@@ -665,7 +666,7 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
             <div className="w-full flex items-end justify-between px-1 mt-[-16px]">
               <div className="flex flex-col">
                 <span className="text-2xl sm:text-3xl font-mono font-bold text-white tabular-nums leading-none">
-                  {errorValue !== null ? errorValue.toFixed(1) : '--'}
+                  {typeof errorValue === 'number' && Number.isFinite(errorValue) ? errorValue.toFixed(1) : '--'}
                 </span>
                 <span className={`text-xs font-medium mt-1 ${labelTextClass}`}>
                   Error ({errUnit})
@@ -777,7 +778,7 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
                   Speed ({speedUnit})
                 </div>
                 <div className="text-xl sm:text-3xl font-mono font-bold text-white tabular-nums">
-                  {speedValue !== null
+                  {typeof speedValue === 'number' && Number.isFinite(speedValue)
                     ? unitSystem === 'nautical'
                       ? speedValue.toFixed(1)
                       : Math.round(speedValue).toString()
@@ -790,7 +791,7 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
                   Altitude ({altUnit}) MSL
                 </div>
                 <div className="text-xl sm:text-3xl font-mono font-bold text-white tabular-nums">
-                  {altitudeValue !== null ? altitudeValue.toFixed(1) : '---.-'}
+                  {typeof altitudeValue === 'number' && Number.isFinite(altitudeValue) ? altitudeValue.toFixed(1) : '---.-'}
                 </div>
               </div>
 

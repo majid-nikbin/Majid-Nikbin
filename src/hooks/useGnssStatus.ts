@@ -140,34 +140,87 @@ export function useGnssStatus(
         if (!raw) return;
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed.satellites)) {
-          setNativeSatellites(parsed.satellites);
+          const validConstellations = new Set([
+            'GPS',
+            'GLONASS',
+            'GALILEO',
+            'BEIDOU',
+            'QZSS',
+            'SBAS',
+            'IRNSS',
+            'UNKNOWN',
+          ]);
+          const sanitized: GnssSatellite[] = parsed.satellites
+            .filter((s: any) => s && typeof s === 'object')
+            .map((s: any) => ({
+              svid: typeof s.svid === 'number' && Number.isFinite(s.svid) ? Math.round(s.svid) : 0,
+              constellation: validConstellations.has(s.constellation) ? s.constellation : 'UNKNOWN',
+              azimuth: typeof s.azimuth === 'number' && Number.isFinite(s.azimuth) ? s.azimuth : 0,
+              elevation: typeof s.elevation === 'number' && Number.isFinite(s.elevation) ? s.elevation : 0,
+              cn0: typeof s.cn0 === 'number' && Number.isFinite(s.cn0) ? s.cn0 : 0,
+              usedInFix: Boolean(s.usedInFix),
+              hasEphemeris: Boolean(s.hasEphemeris),
+              hasAlmanac: Boolean(s.hasAlmanac),
+              band: typeof s.band === 'string' && s.band ? s.band : 'L1',
+            }));
+          setNativeSatellites(sanitized);
         }
         if (parsed.dop) {
           setNativeDop({
-            pdop: typeof parsed.dop.pdop === 'number' ? parsed.dop.pdop : null,
-            hdop: typeof parsed.dop.hdop === 'number' ? parsed.dop.hdop : null,
-            vdop: typeof parsed.dop.vdop === 'number' ? parsed.dop.vdop : null,
+            pdop: typeof parsed.dop.pdop === 'number' && Number.isFinite(parsed.dop.pdop) ? parsed.dop.pdop : null,
+            hdop: typeof parsed.dop.hdop === 'number' && Number.isFinite(parsed.dop.hdop) ? parsed.dop.hdop : null,
+            vdop: typeof parsed.dop.vdop === 'number' && Number.isFinite(parsed.dop.vdop) ? parsed.dop.vdop : null,
           });
         }
-        if (parsed.location) {
-          setNativeLocation(parsed.location);
+        if (parsed.location && typeof parsed.location === 'object') {
+          const loc = parsed.location;
+          setNativeLocation({
+            latitude: typeof loc.latitude === 'number' && Number.isFinite(loc.latitude) ? loc.latitude : undefined,
+            longitude: typeof loc.longitude === 'number' && Number.isFinite(loc.longitude) ? loc.longitude : undefined,
+            altitudeMsl: typeof loc.altitudeMsl === 'number' && Number.isFinite(loc.altitudeMsl) ? loc.altitudeMsl : undefined,
+            speedMs: typeof loc.speedMs === 'number' && Number.isFinite(loc.speedMs) ? loc.speedMs : undefined,
+            bearing: typeof loc.bearing === 'number' && Number.isFinite(loc.bearing) ? loc.bearing : undefined,
+            accuracy: typeof loc.accuracy === 'number' && Number.isFinite(loc.accuracy) ? loc.accuracy : undefined,
+            fixTimeMs: typeof loc.fixTimeMs === 'number' && Number.isFinite(loc.fixTimeMs) ? loc.fixTimeMs : undefined,
+          });
         }
-        if (parsed.constellationFixes) {
+        if (parsed.constellationFixes && typeof parsed.constellationFixes === 'object') {
           setConstellationFixes(parsed.constellationFixes);
         }
         if (parsed.sensors) {
           setNativeSensors({
-            magTotalUt: parsed.sensors.hasMagSensor ? parsed.sensors.magTotalUt : null,
-            magHorizUt: parsed.sensors.hasMagSensor ? parsed.sensors.magHorizUt : null,
-            accelG: typeof parsed.sensors.accelG === 'number' ? parsed.sensors.accelG : null,
-            lux: parsed.sensors.hasLightSensor ? parsed.sensors.lux : null,
+            magTotalUt:
+              parsed.sensors.hasMagSensor && typeof parsed.sensors.magTotalUt === 'number' && Number.isFinite(parsed.sensors.magTotalUt)
+                ? parsed.sensors.magTotalUt
+                : null,
+            magHorizUt:
+              parsed.sensors.hasMagSensor && typeof parsed.sensors.magHorizUt === 'number' && Number.isFinite(parsed.sensors.magHorizUt)
+                ? parsed.sensors.magHorizUt
+                : null,
+            accelG:
+              typeof parsed.sensors.accelG === 'number' && Number.isFinite(parsed.sensors.accelG)
+                ? parsed.sensors.accelG
+                : null,
+            lux:
+              parsed.sensors.hasLightSensor && typeof parsed.sensors.lux === 'number' && Number.isFinite(parsed.sensors.lux)
+                ? parsed.sensors.lux
+                : null,
           });
         }
         if (parsed.battery) {
           setNativeBattery({
-            level: typeof parsed.battery.level === 'number' ? parsed.battery.level : null,
-            voltageV: typeof parsed.battery.voltageV === 'number' ? parsed.battery.voltageV : null,
-            tempC: typeof parsed.battery.tempC === 'number' ? parsed.battery.tempC : null,
+            level:
+              typeof parsed.battery.level === 'number' && Number.isFinite(parsed.battery.level)
+                ? parsed.battery.level
+                : null,
+            voltageV:
+              typeof parsed.battery.voltageV === 'number' && Number.isFinite(parsed.battery.voltageV)
+                ? parsed.battery.voltageV
+                : null,
+            tempC:
+              typeof parsed.battery.tempC === 'number' && Number.isFinite(parsed.battery.tempC)
+                ? parsed.battery.tempC
+                : null,
           });
         }
         if (Array.isArray(parsed.observedConstellations)) {
