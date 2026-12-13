@@ -35,57 +35,50 @@ export const LIVE_TILE_PROVIDERS: TileProviderOption[] = [
     id: 'google_terrain',
     name: 'Marine Nautical Chart (Hydrography)',
     badge: 'Crisp & Fast',
-    description: 'High-definition nautical chart with breakwaters, docks, harbors, islands & relief (100% stable)',
-    maxZoom: 21
+    description: 'High-definition nautical chart with breakwaters, docks, harbors, islands & relief',
+    maxZoom: 16
   },
   {
     id: 'google_hybrid',
     name: 'Google Marine Satellite Hybrid',
     badge: 'Satellite + Info',
     description: 'High-resolution satellite imagery with ports, channels, and coastal labels',
-    maxZoom: 22
-  },
-  {
-    id: 'esri_ocean',
-    name: 'ESRI Ocean & Bathymetry',
-    badge: 'Depth & Seabed',
-    description: 'Official NOAA & GEBCO marine depth contours and oceanic seabed topography',
-    maxZoom: 18
+    maxZoom: 19
   },
   {
     id: 'google_satellite',
     name: 'Pure World Satellite',
     badge: 'Satellite',
     description: 'Crystal-clear satellite imagery of coastlines, shoals, and shallow reefs',
-    maxZoom: 22
-  },
-  {
-    id: 'osm_mirror_de',
-    name: 'OpenStreetMap Nautical',
-    badge: 'Fast CDN',
-    description: 'European mirror of standard open hydrographic charts',
-    maxZoom: 20
-  },
-  {
-    id: 'esri_ocean',
-    name: 'ESRI Ocean & Bathymetry',
-    badge: 'Depth & Seabed',
-    description: 'Marine bathymetry contours, depth gradients and oceanic topography',
-    maxZoom: 18
+    maxZoom: 19
   },
   {
     id: 'esri_satellite',
     name: 'ESRI World Imagery',
     badge: 'Global Sat',
     description: 'Alternative global high-resolution satellite imagery',
-    maxZoom: 21
+    maxZoom: 18
+  },
+  {
+    id: 'esri_ocean',
+    name: 'ESRI Ocean & Bathymetry',
+    badge: 'Depth & Seabed',
+    description: 'Official NOAA & GEBCO marine depth contours and oceanic seabed topography',
+    maxZoom: 16
+  },
+  {
+    id: 'osm_mirror_de',
+    name: 'OpenStreetMap Nautical',
+    badge: 'Fast CDN',
+    description: 'European mirror of standard open hydrographic charts',
+    maxZoom: 18
   },
   {
     id: 'custom',
     name: 'Custom Tile Server URL',
     badge: 'Custom XYZ',
     description: 'Enter your own tile server template ({z}/{x}/{y}.png)',
-    maxZoom: 24
+    maxZoom: 22
   }
 ];
 
@@ -94,20 +87,32 @@ const WORKING_AREAS_STORAGE_KEY = 'mariner_working_areas_v1';
 const CUSTOM_TILE_STORAGE_KEY = 'mariner_custom_tile_url_v1';
 
 // Mobile-safe high-speed LRU memory cache for active viewport rendering
+// Separate pinned base cache (z <= 5) ensures regional/world parent tiles are never evicted during zooming
 const TILE_MEMORY_CACHE = new Map<string, HTMLImageElement>();
+const BASE_TILE_CACHE = new Map<string, HTMLImageElement>();
 const TILE_BLOB_URLS = new Map<string, string>();
 const PENDING_REQUESTS = new Set<string>();
-const MAX_MEMORY_CACHE = 240;
+const FAILED_TILE_COOLDOWN = new Map<string, number>();
+const MAX_MEMORY_CACHE = 420;
+const MAX_BASE_CACHE = 160;
+const TILE_RETRY_COOLDOWN_MS = 12000;
 
 // Set of URLs known to be in persistent cache
 const CACHED_URLS_SET = new Set<string>();
 let isCacheIndexLoaded = false;
-let cacheIndexPromise: Promise<void> | null = null;
+let cacheIndexPromise: Promise<Cache | null> | null = null;
 let globalCacheInstance: Cache | null = null;
 
-// Cache event subscribers
+// Cache event subscribers (debounced to prevent 60fps stats polling)
 type CacheListener = () => void;
 const cacheListeners = new Set<CacheListener>();
+let notifyTimer: ReturnType<typeof setTimeout> | null = null;
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    FAILED_TILE_COOLDOWN.clear();
+  });
+}
 
 export function subscribeTileCacheUpdates(listener: CacheListener): () => void {
   cacheListeners.add(listener);
@@ -116,19 +121,52 @@ export function subscribeTileCacheUpdates(listener: CacheListener): () => void {
   };
 }
 
-function notifyCacheUpdated() {
-  cacheListeners.forEach(fn => {
-    try { fn(); } catch {}
-  });
+function notifyCacheUpdated(immediate = false) {
+  if (immediate) {
+    if (notifyTimer) {
+      clearTimeout(notifyTimer);
+      notifyTimer = null;
+    }
+    cacheListeners.forEach(fn => {
+      try { fn(); } catch {}
+    });
+    return;
+  }
+  if (notifyTimer) return;
+  notifyTimer = setTimeout(() => {
+    notifyTimer = null;
+    cacheListeners.forEach(fn => {
+      try { fn(); } catch {}
+    });
+  }, 800);
+}
+
+function getMemoryTile(key: string): HTMLImageElement | undefined {
+  const baseImg = BASE_TILE_CACHE.get(key);
+  if (baseImg && baseImg.complete && baseImg.naturalWidth > 0) {
+    return baseImg;
+  }
+  const cachedImg = TILE_MEMORY_CACHE.get(key);
+  if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
+    TILE_MEMORY_CACHE.delete(key);
+    TILE_MEMORY_CACHE.set(key, cachedImg);
+    return cachedImg;
+  }
+  return undefined;
+}
+
+function hasMemoryTile(key: string): boolean {
+  return !!getMemoryTile(key);
 }
 
 function releaseMemoryTile(key: string) {
-  const existingImg = TILE_MEMORY_CACHE.get(key);
+  const existingImg = TILE_MEMORY_CACHE.get(key) || BASE_TILE_CACHE.get(key);
   if (existingImg) {
     existingImg.onload = null;
     existingImg.onerror = null;
     existingImg.src = '';
     TILE_MEMORY_CACHE.delete(key);
+    BASE_TILE_CACHE.delete(key);
   }
   const blobUrl = TILE_BLOB_URLS.get(key);
   if (blobUrl) {
@@ -137,35 +175,69 @@ function releaseMemoryTile(key: string) {
   }
 }
 
+function isBaseZoomKey(key: string): boolean {
+  // key format: `${provider}:${z}:${x}:${y}`
+  const firstColon = key.indexOf(':');
+  if (firstColon === -1) return false;
+  const secondColon = key.indexOf(':', firstColon + 1);
+  if (secondColon === -1) return false;
+  const z = Number(key.slice(firstColon + 1, secondColon));
+  return Number.isFinite(z) && z >= 0 && z <= 5 && !key.startsWith('seamark:');
+}
+
 function storeMemoryTile(key: string, img: HTMLImageElement, blobUrl?: string) {
-  if (TILE_MEMORY_CACHE.has(key)) {
+  if (TILE_MEMORY_CACHE.has(key) || BASE_TILE_CACHE.has(key)) {
     releaseMemoryTile(key);
   }
-  while (TILE_MEMORY_CACHE.size >= MAX_MEMORY_CACHE) {
-    const oldestKey = TILE_MEMORY_CACHE.keys().next().value;
-    if (!oldestKey) break;
-    releaseMemoryTile(oldestKey);
+
+  if (isBaseZoomKey(key)) {
+    while (BASE_TILE_CACHE.size >= MAX_BASE_CACHE) {
+      const oldestKey = BASE_TILE_CACHE.keys().next().value;
+      if (!oldestKey) break;
+      releaseMemoryTile(oldestKey);
+    }
+    BASE_TILE_CACHE.set(key, img);
+  } else {
+    while (TILE_MEMORY_CACHE.size >= MAX_MEMORY_CACHE) {
+      const oldestKey = TILE_MEMORY_CACHE.keys().next().value;
+      if (!oldestKey) break;
+      releaseMemoryTile(oldestKey);
+    }
+    TILE_MEMORY_CACHE.set(key, img);
   }
-  TILE_MEMORY_CACHE.set(key, img);
+
   if (blobUrl) {
     TILE_BLOB_URLS.set(key, blobUrl);
   }
 }
 
-// Initialize persistent cache index lazily without saturating startup network/GPU
-async function initCacheIndex() {
-  if (isCacheIndexLoaded) return;
+// Open CacheStorage & populate CACHED_URLS_SET cleanly
+async function getOrOpenTileCache(): Promise<Cache | null> {
+  if (globalCacheInstance) return globalCacheInstance;
+  if (typeof window === 'undefined' || !('caches' in window)) return null;
   if (cacheIndexPromise) return cacheIndexPromise;
-  if (typeof window === 'undefined' || !('caches' in window)) return;
+
   cacheIndexPromise = (async () => {
     try {
-      globalCacheInstance = await caches.open(TILE_CACHE_NAME);
-      const keys = await globalCacheInstance.keys();
-      keys.forEach(req => CACHED_URLS_SET.add(req.url));
-      isCacheIndexLoaded = true;
-    } catch {}
+      const cache = await caches.open(TILE_CACHE_NAME);
+      globalCacheInstance = cache;
+      if (!isCacheIndexLoaded) {
+        const keys = await cache.keys();
+        keys.forEach(req => CACHED_URLS_SET.add(req.url));
+        isCacheIndexLoaded = true;
+      }
+      return cache;
+    } catch {
+      cacheIndexPromise = null;
+      return null;
+    }
   })();
+
   return cacheIndexPromise;
+}
+
+export function warmTileCacheIndex(): void {
+  void getOrOpenTileCache();
 }
 
 export function getSavedCustomTileUrl(): string {
@@ -235,147 +307,255 @@ function makeTileKey(provider: string, z: number, x: number, y: number): string 
   return `${provider}:${z}:${x}:${y}`;
 }
 
+function getProviderFallbackUrls(provider: LiveTileProvider, z: number, x: number, y: number): string[] {
+  switch (provider) {
+    case 'google_hybrid':
+      return [
+        getLiveTileUrl('google_satellite', z, x, y),
+        getLiveTileUrl('esri_satellite', z, x, y),
+      ];
+    case 'google_satellite':
+      return [
+        getLiveTileUrl('esri_satellite', z, x, y),
+        getLiveTileUrl('google_hybrid', z, x, y),
+      ];
+    case 'esri_satellite':
+      return [
+        getLiveTileUrl('google_hybrid', z, x, y),
+        getLiveTileUrl('google_satellite', z, x, y),
+      ];
+    case 'google_terrain':
+      return [
+        getLiveTileUrl('osm_mirror_de', z, x, y),
+        getLiveTileUrl('esri_ocean', z, x, y),
+      ];
+    case 'esri_ocean':
+      return [
+        getLiveTileUrl('google_terrain', z, x, y),
+        getLiveTileUrl('osm_mirror_de', z, x, y),
+      ];
+    case 'osm_mirror_de':
+      return [
+        getLiveTileUrl('google_terrain', z, x, y),
+      ];
+    default:
+      return [
+        getLiveTileUrl('esri_satellite', z, x, y),
+      ];
+  }
+}
+
 /**
- * Silently saves any loaded tile URL into persistent CacheStorage in the background.
+ * Decode a Blob into an HTMLImageElement cleanly and store into memory cache under `key`.
+ */
+function decodeBlobIntoMemory(
+  blob: Blob,
+  key: string,
+  onLoaded?: () => void
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (!blob || blob.size < 60) {
+      resolve(false);
+      return;
+    }
+    let objUrl = '';
+    try {
+      objUrl = URL.createObjectURL(blob);
+    } catch {
+      resolve(false);
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      if (img.naturalWidth > 0) {
+        storeMemoryTile(key, img, objUrl);
+        if (onLoaded) onLoaded();
+        resolve(true);
+      } else {
+        try { URL.revokeObjectURL(objUrl); } catch {}
+        resolve(false);
+      }
+    };
+    img.onerror = () => {
+      try { URL.revokeObjectURL(objUrl); } catch {}
+      resolve(false);
+    };
+    img.src = objUrl;
+  });
+}
+
+/**
+ * Direct HTMLImageElement load WITHOUT crossOrigin attribute (fallback for hosts without CORS headers).
+ */
+function loadDirectImageNoCors(
+  url: string,
+  key: string,
+  onLoaded?: () => void
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    let settled = false;
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      img.onload = null;
+      img.onerror = null;
+      resolve(false);
+    }, 10000);
+
+    img.onload = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (img.naturalWidth > 0) {
+        storeMemoryTile(key, img);
+        if (onLoaded) onLoaded();
+        resolve(true);
+      } else {
+        resolve(false);
+      }
+    };
+
+    img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      resolve(false);
+    };
+
+    img.src = url;
+  });
+}
+
+/**
+ * Saves a URL into persistent CacheStorage (only marks CACHED_URLS_SET after put succeeds).
  */
 export async function saveUrlToPersistentCache(url: string): Promise<void> {
   if (typeof window === 'undefined' || !('caches' in window)) return;
   if (CACHED_URLS_SET.has(url)) return;
-  CACHED_URLS_SET.add(url);
   try {
-    const cache = globalCacheInstance || (await caches.open(TILE_CACHE_NAME));
+    const cache = await getOrOpenTileCache();
+    if (!cache) return;
     const resp = await fetch(url, { mode: 'cors' });
     if (resp.ok) {
       await cache.put(url, resp);
+      CACHED_URLS_SET.add(url);
       notifyCacheUpdated();
     }
   } catch {
-    // Silent fail if offline or network glitch
+    // Silent fail if offline or CORS blocked
   }
 }
 
 /**
- * Ultra-fast direct image request with background offline caching:
- * - Direct Image loading utilizes browser's C++ multithreaded network + GPU texture decoding
- * - Immediate synchronous src assignment with non-blocking asynchronous CacheStorage sync
- */
-/**
- * Instant direct cache loader that bypasses browser network timeout entirely when offline
- */
-function loadTileFromCacheDirectly(
-  url: string,
-  key: string,
-  onLoaded?: () => void,
-  fallbackUrl?: string
-) {
-  const doMatch = (cache: Cache) => {
-    cache.match(url).then(cachedResp => {
-      if (cachedResp && cachedResp.ok) {
-        cachedResp.blob().then(blob => {
-          const objUrl = URL.createObjectURL(blob);
-          const offlineImg = new Image();
-          offlineImg.onload = () => {
-            storeMemoryTile(key, offlineImg, objUrl);
-            PENDING_REQUESTS.delete(key);
-            if (onLoaded) onLoaded();
-          };
-          offlineImg.onerror = () => {
-            PENDING_REQUESTS.delete(key);
-            try { URL.revokeObjectURL(objUrl); } catch {}
-          };
-          offlineImg.src = objUrl;
-        }).catch(() => {
-          PENDING_REQUESTS.delete(key);
-        });
-      } else {
-        PENDING_REQUESTS.delete(key);
-        if (fallbackUrl && fallbackUrl !== url) {
-          requestTileImage(fallbackUrl, `${key}_fb`, onLoaded);
-        }
-      }
-    }).catch(() => {
-      PENDING_REQUESTS.delete(key);
-    });
-  };
-
-  if (globalCacheInstance) {
-    doMatch(globalCacheInstance);
-  } else if (typeof window !== 'undefined' && 'caches' in window) {
-    caches.open(TILE_CACHE_NAME).then(c => {
-      globalCacheInstance = c;
-      doMatch(c);
-    }).catch(() => {
-      PENDING_REQUESTS.delete(key);
-    });
-  } else {
-    PENDING_REQUESTS.delete(key);
-  }
-}
-
-/**
- * Ultra-fast direct image request with background offline caching:
- * - Direct Image loading utilizes browser's C++ multithreaded network + GPU texture decoding
- * - Immediate synchronous src assignment with non-blocking asynchronous CacheStorage sync
+ * Persistent Cache-First Tile Pipeline:
+ * 1. Always checks RAM LRU + pinned Base Cache synchronously.
+ * 2. Always checks CacheStorage FIRST (even across fresh app restarts!) before hitting the network.
+ * 3. Online misses perform a single CORS fetch -> save into CacheStorage -> decode blob into RAM
+ *    (avoids double downloads & Chrome HTTP-cache CORS bugs).
+ * 4. If CORS is blocked by a host, falls back to direct <img> without crossOrigin so tiles still display.
+ * 5. On failure/404, tries provider fallback URLs and caches/stores them directly under `key`.
  */
 function requestTileImage(
   url: string,
   key: string,
   onLoaded?: () => void,
-  fallbackUrl?: string
+  fallbackUrls: string[] = []
 ): HTMLImageElement | null {
-  // 1. Instant Memory Cache check (LRU touch)
-  const cachedImg = TILE_MEMORY_CACHE.get(key);
-  if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
-    TILE_MEMORY_CACHE.delete(key);
-    TILE_MEMORY_CACHE.set(key, cachedImg);
-    return cachedImg;
+  // 1. Instant Memory Cache check
+  const memImg = getMemoryTile(key);
+  if (memImg) {
+    return memImg;
   }
 
-  // 2. Prevent duplicate in-flight requests
+  // 2. Prevent duplicate in-flight requests or 60fps retry loops on dead URLs
   if (PENDING_REQUESTS.has(key)) {
     return null;
   }
-  PENDING_REQUESTS.add(key);
-
-  // Lazy-load cache index on first actual chart render
-  if (!isCacheIndexLoaded) {
-    initCacheIndex();
-  }
-
-  // 3. ZERO-DELAY OFFLINE CHECK:
-  // If disconnected from internet OR if this tile is known to be in persistent CacheStorage,
-  // load directly from CacheStorage in <2ms! Never wait for browser network socket timeout!
-  const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-  const isKnownCached = CACHED_URLS_SET.has(url);
-
-  if (isOffline || isKnownCached) {
-    loadTileFromCacheDirectly(url, key, onLoaded, fallbackUrl);
+  const failedAt = FAILED_TILE_COOLDOWN.get(key);
+  if (failedAt && Date.now() - failedAt < TILE_RETRY_COOLDOWN_MS) {
     return null;
   }
 
-  // 4. Online Network Request
-  const img = new Image();
-  img.crossOrigin = 'anonymous';
-  let isDone = false;
+  PENDING_REQUESTS.add(key);
 
-  img.onload = () => {
-    if (isDone) return;
-    isDone = true;
-    storeMemoryTile(key, img);
-    PENDING_REQUESTS.delete(key);
-    if (onLoaded) onLoaded();
-    // Silently auto-cache every viewed tile into persistent offline CacheStorage
-    saveUrlToPersistentCache(url);
-  };
+  const allUrls = [url, ...fallbackUrls.filter(u => u && u !== url)];
 
-  img.onerror = () => {
-    if (isDone) return;
-    isDone = true;
-    loadTileFromCacheDirectly(url, key, onLoaded, fallbackUrl);
-  };
+  (async () => {
+    try {
+      const cache = await getOrOpenTileCache();
 
-  // Immediate direct start
-  img.src = url;
+      // 3. ZERO-NETWORK CACHE-FIRST CHECK (survives app restarts cleanly)
+      if (cache) {
+        for (const candidateUrl of allUrls) {
+          try {
+            const cachedResp = await cache.match(candidateUrl);
+            if (cachedResp && cachedResp.ok) {
+              const blob = await cachedResp.blob();
+              const ok = await decodeBlobIntoMemory(blob, key, onLoaded);
+              if (ok) {
+                CACHED_URLS_SET.add(candidateUrl);
+                return;
+              }
+            }
+          } catch {}
+        }
+      }
+
+      // If strictly offline and not in cache, stop without network stall
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      if (isOffline) {
+        FAILED_TILE_COOLDOWN.set(key, Date.now());
+        return;
+      }
+
+      // 4. Online Fetch + Persistent Cache Put + Fallback Chain
+      for (const candidateUrl of allUrls) {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 9500) : null;
+        try {
+          const resp = await fetch(candidateUrl, {
+            mode: 'cors',
+            signal: controller?.signal,
+          });
+          if (timer) clearTimeout(timer);
+
+          if (resp.ok) {
+            const respForCache = resp.clone();
+            const blob = await resp.blob();
+            const decoded = await decodeBlobIntoMemory(blob, key, onLoaded);
+            if (decoded) {
+              if (cache) {
+                try {
+                  await cache.put(candidateUrl, respForCache);
+                  CACHED_URLS_SET.add(candidateUrl);
+                  notifyCacheUpdated();
+                } catch {}
+              }
+              return;
+            }
+          }
+          // HTTP 404 / 403 / empty tile -> continue to next fallback URL
+        } catch (err) {
+          if (timer) clearTimeout(timer);
+          // Network or CORS rejection (e.g. host lacks Access-Control-Allow-Origin):
+          // Try direct <img> load without crossOrigin so user still sees live map tiles
+          const isAbort = err instanceof DOMException && err.name === 'AbortError';
+          if (!isAbort) {
+            const loadedDirect = await loadDirectImageNoCors(candidateUrl, key, onLoaded);
+            if (loadedDirect) {
+              return;
+            }
+          }
+        }
+      }
+
+      // All candidates failed
+      FAILED_TILE_COOLDOWN.set(key, Date.now());
+    } finally {
+      PENDING_REQUESTS.delete(key);
+    }
+  })();
 
   return null;
 }
@@ -391,10 +571,8 @@ export function tileToGeoBounds(x: number, y: number, z: number) {
 }
 
 /**
- * Render Slippy Tiles with Multi-Level Overzoom Hierarchical Fallback:
- * If an exact tile is loading, it searches memory for (z-1) up to (z-6) parents
- * and renders the scaled region instantaneously. Zero black gaps, zero delay!
- * Also pre-fetches surrounding margin tiles for seamless fluid panning.
+ * Render Slippy Tiles with Full-Depth Parent Overzoom (z-1 down to z=1) + Child Zoom-Out Fallback (z+1).
+ * Returns rendered stats so caller never exposes coarse schematic polygon blocks when tiles cover the view.
  */
 export function renderLiveMapTiles(
   ctx: CanvasRenderingContext2D,
@@ -406,12 +584,16 @@ export function renderLiveMapTiles(
   height: number,
   onTileLoaded: () => void,
   showSeamarks: boolean = true
-) {
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
-  if (!Number.isFinite(zoom) || zoom <= 0) return;
+): { totalTiles: number; renderedTiles: number } {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return { totalTiles: 0, renderedTiles: 0 };
+  }
+  if (!Number.isFinite(zoom) || zoom <= 0) {
+    return { totalTiles: 0, renderedTiles: 0 };
+  }
 
   const providerOpt = LIVE_TILE_PROVIDERS.find(p => p.id === provider);
-  const maxZ = providerOpt ? providerOpt.maxZoom : 20;
+  const maxZ = providerOpt ? providerOpt.maxZoom : 18;
   const continuousZ = 3.8137 + Math.log2(zoom);
   const z = Math.max(1, Math.min(maxZ, Math.round(continuousZ)));
 
@@ -428,6 +610,7 @@ export function renderLiveMapTiles(
 
   // Tile index bounds
   const numTiles = 1 << z;
+  const expectedTileW = (zoom * 3600) / numTiles;
 
   const latToTileY = (lat: number) => {
     const clampedLat = Math.max(-85.0511, Math.min(85.0511, isNaN(lat) ? 0 : lat));
@@ -475,52 +658,89 @@ export function renderLiveMapTiles(
   minTileY = Math.max(0, Math.min(numTiles - 1, minTileY));
   maxTileY = Math.max(0, Math.min(numTiles - 1, maxTileY));
 
+  let totalTiles = 0;
+  let renderedTiles = 0;
+
   // Render each visible tile
   for (let tx = minTileX; tx <= maxTileX; tx++) {
     for (let ty = minTileY; ty <= maxTileY; ty++) {
+      totalTiles++;
       const bounds = tileToGeoBounds(tx, ty, z);
       const pTopLeft = geoToCanvas(bounds.minLon, bounds.maxLat, width, height);
       const pBottomRight = geoToCanvas(bounds.maxLon, bounds.minLat, width, height);
 
-      const drawX = Math.min(pTopLeft.x, pBottomRight.x);
+      const rawDx = pBottomRight.x - pTopLeft.x;
+      const isWrappedLon = rawDx < expectedTileW * 0.45;
+      const drawX = pTopLeft.x;
       const drawY = Math.min(pTopLeft.y, pBottomRight.y);
-      const tileWidth = Math.max(1, Math.ceil(Math.abs(pBottomRight.x - pTopLeft.x))) + 0.5;
-      const tileHeight = Math.max(1, Math.ceil(Math.abs(pBottomRight.y - pTopLeft.y))) + 0.5;
+      const tileWidth = (isWrappedLon ? expectedTileW : Math.max(1, rawDx)) + 0.7;
+      const tileHeight = Math.max(1, Math.abs(pBottomRight.y - pTopLeft.y)) + 0.7;
 
       const url = getLiveTileUrl(provider, z, tx, ty);
       const key = makeTileKey(provider, z, tx, ty);
+      const fallbacks = getProviderFallbackUrls(provider, z, tx, ty);
 
-      const fallbackUrl = provider !== 'google_hybrid' 
-        ? `https://mt1.google.com/vt/lyrs=y&x=${((tx % numTiles) + numTiles) % numTiles}&y=${ty}&z=${z}` 
-        : undefined;
-
-      const img = requestTileImage(url, key, onTileLoaded, fallbackUrl);
+      const img = requestTileImage(url, key, onTileLoaded, fallbacks);
+      let tileDrawn = false;
 
       if (img) {
-        // Direct high-resolution tile draw
         ctx.drawImage(img, drawX, drawY, tileWidth, tileHeight);
+        if (isWrappedLon) {
+          ctx.drawImage(img, pBottomRight.x - expectedTileW, drawY, tileWidth, tileHeight);
+        }
+        tileDrawn = true;
       } else {
-        // Multi-level parent overzoom fallback (z-1 down to z-6)
-        let drawnFallback = false;
-        for (let level = 1; level <= 6; level++) {
-          if (z <= level) break;
+        // 1. Full-depth parent overzoom fallback (z-1 all the way down to z=1)
+        for (let level = 1; z - level >= 1; level++) {
           const pz = z - level;
           const shift = level;
           const px = tx >> shift;
           const py = ty >> shift;
           const parentKey = makeTileKey(provider, pz, px, py);
-          const parentImg = TILE_MEMORY_CACHE.get(parentKey);
+          const parentImg = getMemoryTile(parentKey);
 
-          if (parentImg && parentImg.complete && parentImg.naturalWidth > 0) {
-            const subSize = 256 >> shift;
-            const mask = (1 << shift) - 1;
-            const sx = (tx & mask) * subSize;
-            const sy = (ty & mask) * subSize;
-            ctx.drawImage(parentImg, sx, sy, subSize, subSize, drawX, drawY, tileWidth, tileHeight);
-            drawnFallback = true;
-            break;
+          if (parentImg) {
+            const divisor = 1 << shift;
+            const natW = parentImg.naturalWidth || 256;
+            const natH = parentImg.naturalHeight || 256;
+            const subW = natW / divisor;
+            const subH = natH / divisor;
+            if (subW >= 1 && subH >= 1) {
+              const mask = divisor - 1;
+              const sx = (tx & mask) * subW;
+              const sy = (ty & mask) * subH;
+              ctx.drawImage(parentImg, sx, sy, subW, subH, drawX, drawY, tileWidth, tileHeight);
+              if (isWrappedLon) {
+                ctx.drawImage(parentImg, sx, sy, subW, subH, pBottomRight.x - expectedTileW, drawY, tileWidth, tileHeight);
+              }
+              tileDrawn = true;
+              break;
+            }
           }
         }
+
+        // 2. Child downsampling fallback (z+1) when zooming OUT for instant gap-free rendering
+        if (z < maxZ) {
+          const cz = z + 1;
+          const halfW = tileWidth * 0.5;
+          const halfH = tileHeight * 0.5;
+          for (let dx = 0; dx <= 1; dx++) {
+            for (let dy = 0; dy <= 1; dy++) {
+              const cx = tx * 2 + dx;
+              const cy = ty * 2 + dy;
+              const childKey = makeTileKey(provider, cz, cx, cy);
+              const childImg = getMemoryTile(childKey);
+              if (childImg) {
+                ctx.drawImage(childImg, drawX + dx * halfW, drawY + dy * halfH, halfW + 0.5, halfH + 0.5);
+                tileDrawn = true;
+              }
+            }
+          }
+        }
+      }
+
+      if (tileDrawn) {
+        renderedTiles++;
       }
 
       // Draw OpenSeaMap Seamarks layer on top of base tile if enabled
@@ -548,11 +768,11 @@ export function renderLiveMapTiles(
       }
       const bUrl = getLiveTileUrl(provider, z, bx, by);
       const bKey = makeTileKey(provider, z, bx, by);
-      requestTileImage(bUrl, bKey);
+      requestTileImage(bUrl, bKey, onTileLoaded, getProviderFallbackUrls(provider, z, bx, by));
     }
   }
 
-  // Pre-load parent level z-1 to always guarantee instant zooming
+  // Pre-load parent level z-1 to always guarantee instant zooming out
   if (z > 2) {
     const pz = z - 1;
     const pMinX = minTileX >> 1;
@@ -562,13 +782,15 @@ export function renderLiveMapTiles(
     for (let px = pMinX; px <= pMaxX; px++) {
       for (let py = pMinY; py <= pMaxY; py++) {
         const pKey = makeTileKey(provider, pz, px, py);
-        if (!TILE_MEMORY_CACHE.has(pKey)) {
+        if (!hasMemoryTile(pKey)) {
           const pUrl = getLiveTileUrl(provider, pz, px, py);
-          requestTileImage(pUrl, pKey);
+          requestTileImage(pUrl, pKey, onTileLoaded, getProviderFallbackUrls(provider, pz, px, py));
         }
       }
     }
   }
+
+  return { totalTiles, renderedTiles };
 }
 
 /**
@@ -648,7 +870,7 @@ export function renderOpenSeaMapOverlay(
 
 /**
  * Fast one-click download & persistent offline caching of current visible viewport
- * Downloads tiles for current zoom level and current+1, current+2.
+ * Downloads tiles for current zoom level and current-1, current+1.
  */
 export async function preCacheCurrentViewport(
   provider: LiveTileProvider,
@@ -660,9 +882,9 @@ export async function preCacheCurrentViewport(
   onProgress?: (done: number, total: number) => void
 ): Promise<{ success: boolean; downloaded: number; total: number }> {
   const continuousZ = 3.8137 + Math.log2(zoom);
-  const currentZ = Math.max(1, Math.min(20, Math.round(continuousZ)));
+  const currentZ = Math.max(1, Math.min(18, Math.round(continuousZ)));
   const targetMinZ = Math.max(1, currentZ - 1);
-  const targetMaxZ = Math.min(20, currentZ + 1);
+  const targetMaxZ = Math.min(18, currentZ + 1);
 
   return await preCacheAreaTiles(
     provider,
@@ -679,27 +901,34 @@ export async function preCacheCurrentViewport(
 }
 
 /**
- * Preload low-zoom regional & global overview tiles around vessel on start to guarantee instant parent fallback
+ * Preload low-zoom regional & global overview tiles (z=1..5, ~47 tiles total, cache-first)
+ * so zooming out or panning rapidly always has crisp parent coverage.
  */
 export function preloadBaseRegionalTiles(centerLon: number, centerLat: number, provider: LiveTileProvider = 'google_hybrid') {
   if (typeof window === 'undefined') return;
+  if (!Number.isFinite(centerLon) || !Number.isFinite(centerLat)) return;
 
-  // Preload global zoom 1 and 2 (only 5 tiles total) for immediate worldwide fallback
+  // Preload global zoom 1 and 2 (only 20 tiles total per layer) for immediate worldwide fallback
   for (let z = 1; z <= 2; z++) {
     const numTiles = 1 << z;
     for (let x = 0; x < numTiles; x++) {
       for (let y = 0; y < numTiles; y++) {
-        requestTileImage(getLiveTileUrl('google_terrain', z, x, y), makeTileKey('google_terrain', z, x, y));
-        requestTileImage(getLiveTileUrl(provider, z, x, y), makeTileKey(provider, z, x, y));
+        requestTileImage(
+          getLiveTileUrl(provider, z, x, y),
+          makeTileKey(provider, z, x, y),
+          undefined,
+          getProviderFallbackUrls(provider, z, x, y)
+        );
       }
     }
   }
 
-  // Preload regional zoom levels 3, 4, 5, 6
-  for (let z = 3; z <= 6; z++) {
+  // Preload regional zoom levels 3, 4, 5 (3x3 around vessel = 27 tiles)
+  for (let z = 3; z <= 5; z++) {
     const numTiles = 1 << z;
     const cx = Math.floor(((centerLon + 180) / 360) * numTiles);
-    const latRad = (centerLat * Math.PI) / 180;
+    const clampedLat = Math.max(-85, Math.min(85, centerLat));
+    const latRad = (clampedLat * Math.PI) / 180;
     const cy = Math.floor(
       ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * numTiles
     );
@@ -708,8 +937,12 @@ export function preloadBaseRegionalTiles(centerLon: number, centerLat: number, p
       for (let dy = -1; dy <= 1; dy++) {
         const tx = ((cx + dx) % numTiles + numTiles) % numTiles;
         const ty = Math.max(0, Math.min(numTiles - 1, cy + dy));
-        requestTileImage(getLiveTileUrl('google_terrain', z, tx, ty), makeTileKey('google_terrain', z, tx, ty));
-        requestTileImage(getLiveTileUrl(provider, z, tx, ty), makeTileKey(provider, z, tx, ty));
+        requestTileImage(
+          getLiveTileUrl(provider, z, tx, ty),
+          makeTileKey(provider, z, tx, ty),
+          undefined,
+          getProviderFallbackUrls(provider, z, tx, ty)
+        );
       }
     }
   }
@@ -733,12 +966,18 @@ export async function clearTileCache(): Promise<boolean> {
     if (typeof window !== 'undefined' && 'caches' in window) {
       await caches.delete(TILE_CACHE_NAME);
       Array.from(TILE_MEMORY_CACHE.keys()).forEach(releaseMemoryTile);
+      Array.from(BASE_TILE_CACHE.keys()).forEach(releaseMemoryTile);
       TILE_MEMORY_CACHE.clear();
+      BASE_TILE_CACHE.clear();
       TILE_BLOB_URLS.clear();
       PENDING_REQUESTS.clear();
+      FAILED_TILE_COOLDOWN.clear();
       CACHED_URLS_SET.clear();
+      isCacheIndexLoaded = false;
+      cacheIndexPromise = null;
+      globalCacheInstance = null;
       localStorage.removeItem(WORKING_AREAS_STORAGE_KEY);
-      notifyCacheUpdated();
+      notifyCacheUpdated(true);
       return true;
     }
   } catch {}

@@ -86,7 +86,9 @@ import {
   preCacheAreaTiles,
   preCacheCurrentViewport,
   subscribeTileCacheUpdates,
-  updateGlobalMarineMap
+  updateGlobalMarineMap,
+  warmTileCacheIndex,
+  preloadBaseRegionalTiles
 } from '../utils/marineTileLoader';
 import {
   initVectorMapStore,
@@ -353,9 +355,13 @@ export const OfflineMarineChart: React.FC<OfflineMarineChartProps> = ({
     } catch (e) {}
   }, [liveProvider]);
 
-  // Subscribe to Persistent Tile Cache Updates only when chart is active (avoids startup WebView memory spikes)
+  // Warm persistent CacheStorage index & lightweight regional base tiles (z=1..5) when Chart tab opens
   useEffect(() => {
     if (!isActive) return;
+    warmTileCacheIndex();
+    const activeProvider: LiveTileProvider = mapMode === 'high_res' ? liveProvider : 'google_terrain';
+    preloadBaseRegionalTiles(centerRef.current[0], centerRef.current[1], activeProvider);
+
     const updateStats = () => {
       getCachedTileStats().then(setCacheStats);
     };
@@ -365,7 +371,7 @@ export const OfflineMarineChart: React.FC<OfflineMarineChartProps> = ({
     return () => {
       unsub();
     };
-  }, [isActive]);
+  }, [isActive, mapMode, liveProvider]);
 
   const [isUpdatingMap, setIsUpdatingMap] = useState<boolean>(false);
   const [updateProgress, setUpdateProgress] = useState<{ done: number; total: number } | null>(null);
@@ -656,8 +662,9 @@ function drawSmoothPolygon(
     setPreCacheSuccess(null);
 
     const canvas = canvasRef.current;
-    const w = canvas ? canvas.width : 800;
-    const h = canvas ? canvas.height : 600;
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas ? canvas.width / dpr : 800;
+    const h = canvas ? canvas.height / dpr : 600;
     const tl = canvasToGeo(0, 0, w, h);
     const br = canvasToGeo(w, h, w, h);
 
@@ -666,13 +673,14 @@ function drawSmoothPolygon(
     const minLat = Math.max(-85, Math.min(tl.lat, br.lat));
     const maxLat = Math.min(85, Math.max(tl.lat, br.lat));
 
-    const currentZ = Math.max(2, Math.min(18, Math.round(3.8137 + Math.log2(zoom))));
+    const activeProvider: LiveTileProvider = mapMode === 'high_res' ? liveProvider : 'google_terrain';
+    const currentZ = Math.max(2, Math.min(16, Math.round(3.8137 + Math.log2(zoomRef.current))));
     const minZ = Math.max(2, currentZ - 2);
-    const maxZ = Math.min(15, currentZ + 2);
+    const maxZ = Math.min(16, currentZ + 2);
 
     try {
       const res = await preCacheAreaTiles(
-        liveProvider,
+        activeProvider,
         minLon,
         maxLon,
         minLat,
@@ -696,7 +704,7 @@ function drawSmoothPolygon(
       getCachedTileStats().then(setCacheStats);
       triggerTileRedraw();
     }
-  }, [isPreCaching, zoom, liveProvider, canvasToGeo, triggerTileRedraw]);
+  }, [isPreCaching, mapMode, liveProvider, canvasToGeo, triggerTileRedraw]);
 
   // Pre-cache predefined regional zone (e.g. Persian Gulf or Caspian Sea)
   const handlePreCacheRegion = useCallback(async (regionName: 'persian_gulf' | 'caspian_sea') => {
@@ -856,9 +864,9 @@ function drawSmoothPolygon(
     const animPhase = animPhaseRef.current;
 
     // =========================================================================
-    // 1. BASE HYDROGRAPHIC WATER & UNDERLYING SHORELINE VECTORS
+    // 1. BASE HYDROGRAPHIC WATER & HIGH-RESOLUTION WEB MERCATOR TILES
     // =========================================================================
-    // 1. Deep Oceanic Water Base Fill (Admiralty Cyan in Vector Mode, Deep Navy in Satellite Mode)
+    // 1. Deep Oceanic Water Base Fill (Admiralty Cyan in Chart Mode, Deep Navy in Satellite Mode)
     ctx.fillStyle = isNightMode ? '#080404' : (mapMode === 'vector' ? '#b8e2ec' : '#071626');
     ctx.fillRect(0, 0, width, height);
 
@@ -873,95 +881,52 @@ function drawSmoothPolygon(
     ctx.rotate(mapRotationRadRef.current);
     ctx.translate(-focusX, -focusY);
 
-    // 2. Draw World Landmass Polygons & Outer Coastlines (ENC Vector Nautical Chart & Satellite Fallback)
-    WORLD_LANDMASSES.forEach((land) => {
-      if (land.points.length < 3) return;
-      const screenPts = land.points.map(([lon, lat]) => geoToCanvas(lon, lat, width, height));
+    // Draw live / persistent offline cached Slippy Map Tiles FIRST using current zoomRef
+    const activeZoom = zoomRef.current;
+    const tileRenderResult = renderLiveMapTiles(
+      ctx,
+      mapMode === 'high_res' ? liveProvider : 'google_terrain',
+      activeZoom,
+      geoToCanvas,
+      canvasToGeo,
+      width,
+      height,
+      triggerTileRedraw,
+      showLiveSeamarks
+    );
 
-      // Bounding box screen culling check
-      let minX = screenPts[0].x, maxX = screenPts[0].x;
-      let minY = screenPts[0].y, maxY = screenPts[0].y;
-      for (let i = 1; i < screenPts.length; i++) {
-        const pt = screenPts[i];
-        if (pt.x < minX) minX = pt.x;
-        if (pt.x > maxX) maxX = pt.x;
-        if (pt.y < minY) minY = pt.y;
-        if (pt.y > maxY) maxY = pt.y;
-      }
-      if (maxX < -cullPad || minX > width + cullPad || maxY < -cullPad || minY > height + cullPad) {
-        return;
-      }
+    // Only draw simplified offline vector landmass polygons when NO tiles (and no parent/child fallbacks)
+    // covered the viewport yet (e.g., 100% offline on first launch with empty tile cache).
+    // This completely prevents coarse schematic blocks from bleeding through during zoom/pan!
+    if (tileRenderResult.renderedTiles === 0) {
+      WORLD_LANDMASSES.forEach((land) => {
+        if (land.points.length < 3) return;
+        const screenPts = land.points.map(([lon, lat]) => geoToCanvas(lon, lat, width, height));
 
-      // Draw natural, organic shoreline curves
-      drawSmoothPolygon(ctx, screenPts, 0.22);
+        let minX = screenPts[0].x, maxX = screenPts[0].x;
+        let minY = screenPts[0].y, maxY = screenPts[0].y;
+        for (let i = 1; i < screenPts.length; i++) {
+          const pt = screenPts[i];
+          if (pt.x < minX) minX = pt.x;
+          if (pt.x > maxX) maxX = pt.x;
+          if (pt.y < minY) minY = pt.y;
+          if (pt.y > maxY) maxY = pt.y;
+        }
+        if (maxX < -cullPad || minX > width + cullPad || maxY < -cullPad || minY > height + cullPad) {
+          return;
+        }
 
-      // Land fill color: Authentic Nautical Chart Buff / Khaki tone
-      ctx.fillStyle = isNightMode ? '#281a12' : (mapMode === 'vector' ? '#f0e5cd' : '#d8c79d');
-      ctx.fill();
+        drawSmoothPolygon(ctx, screenPts, 0.22);
+        ctx.fillStyle = isNightMode ? '#281a12' : (mapMode === 'vector' ? '#f0e5cd' : '#182b3a');
+        ctx.fill();
+        ctx.strokeStyle = isNightMode ? '#6e4f25' : (mapMode === 'vector' ? '#8c6f3e' : '#33526b');
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      });
 
-      // Coastal shallow intertidal fringe (gives authentic hydrographic depth)
-      ctx.strokeStyle = isNightMode ? 'rgba(110, 79, 37, 0.35)' : (mapMode === 'vector' ? 'rgba(35, 140, 180, 0.32)' : 'rgba(18, 72, 99, 0.28)');
-      ctx.lineWidth = 4.5;
-      ctx.stroke();
-
-      // Coastline stroke: Rich ochre shoreline border
-      ctx.strokeStyle = isNightMode ? '#6e4f25' : (mapMode === 'vector' ? '#8c6f3e' : '#9b824f');
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-    });
-
-    // 3. Draw Inland Water Bodies & Major Regional Seas (Caspian Sea, Black Sea, Sea of Azov, Sea of Marmara, Lakes)
-    INLAND_WATER_BODIES.forEach((water) => {
-      if (water.points.length < 3) return;
-      const screenPts = water.points.map(([lon, lat]) => geoToCanvas(lon, lat, width, height));
-
-      let minX = screenPts[0].x, maxX = screenPts[0].x;
-      let minY = screenPts[0].y, maxY = screenPts[0].y;
-      for (let i = 1; i < screenPts.length; i++) {
-        const pt = screenPts[i];
-        if (pt.x < minX) minX = pt.x;
-        if (pt.x > maxX) maxX = pt.x;
-        if (pt.y < minY) minY = pt.y;
-        if (pt.y > maxY) maxY = pt.y;
-      }
-      if (maxX < -cullPad || minX > width + cullPad || maxY < -cullPad || minY > height + cullPad) {
-        return;
-      }
-
-      drawSmoothPolygon(ctx, screenPts, 0.18);
-
-      // Water fill color
-      ctx.fillStyle = isNightMode ? '#080404' : (mapMode === 'vector' ? '#b8e2ec' : '#071626');
-      ctx.fill();
-
-      // Coastal shallow fringe
-      ctx.strokeStyle = isNightMode ? 'rgba(110, 79, 37, 0.35)' : 'rgba(18, 72, 99, 0.28)';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-
-      // Coastline stroke: Rich ochre shoreline border
-      ctx.strokeStyle = isNightMode ? '#6e4f25' : (mapMode === 'vector' ? '#8c6f3e' : '#9b824f');
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-    });
-
-    // Re-draw any islands situated inside inland water bodies (e.g. Ashuradeh in Caspian, Snake Island in Black Sea)
-    WORLD_LANDMASSES.filter(l => l.name.includes('Ashuradeh') || l.name.includes('Ogurchinskiy') || l.name.includes('Snake Island')).forEach((island) => {
-      if (island.points.length < 3) return;
-      const screenPts = island.points.map(([lon, lat]) => geoToCanvas(lon, lat, width, height));
-      drawSmoothPolygon(ctx, screenPts, 0.2);
-      ctx.fillStyle = isNightMode ? '#281a12' : (mapMode === 'vector' ? '#f0e5cd' : '#d8c79d');
-      ctx.fill();
-      ctx.strokeStyle = isNightMode ? '#6e4f25' : (mapMode === 'vector' ? '#8c6f3e' : '#9b824f');
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-    });
-
-    // 4. Draw Bathymetry Depth Zones & Contours
-    if (showBathymetry && mapMode === 'vector') {
-      BATHYMETRY_CONTOURS.forEach((contour) => {
-        if (contour.points.length < 3) return;
-        const screenPts = contour.points.map(([lon, lat]) => geoToCanvas(lon, lat, width, height));
+      INLAND_WATER_BODIES.forEach((water) => {
+        if (water.points.length < 3) return;
+        const screenPts = water.points.map(([lon, lat]) => geoToCanvas(lon, lat, width, height));
 
         let minX = screenPts[0].x, maxX = screenPts[0].x;
         let minY = screenPts[0].y, maxY = screenPts[0].y;
@@ -977,68 +942,71 @@ function drawSmoothPolygon(
         }
 
         drawSmoothPolygon(ctx, screenPts, 0.18);
-
-        // Nautical depth color graduation
-        if (contour.depthMeters <= 5) {
-          ctx.fillStyle = isNightMode ? '#220b0b' : '#1e5f78';
-        } else if (contour.depthMeters <= 10) {
-          ctx.fillStyle = isNightMode ? '#1c0909' : '#164e63';
-        } else if (contour.depthMeters <= 20) {
-          ctx.fillStyle = isNightMode ? '#160707' : '#0e3b52';
-        } else if (contour.depthMeters <= 50) {
-          ctx.fillStyle = isNightMode ? '#120505' : '#0b2b40';
-        } else if (contour.depthMeters <= 80) {
-          ctx.fillStyle = isNightMode ? '#0e0404' : '#082234';
-        } else {
-          ctx.fillStyle = isNightMode ? '#0a0303' : '#071a28';
-        }
+        ctx.fillStyle = isNightMode ? '#080404' : (mapMode === 'vector' ? '#b8e2ec' : '#071626');
         ctx.fill();
-
-        // Depth Contour boundary line
-        ctx.strokeStyle = isNightMode ? 'rgba(239, 68, 68, 0.28)' : 'rgba(56, 189, 248, 0.3)';
-        ctx.lineWidth = 1.0;
+        ctx.strokeStyle = isNightMode ? '#6e4f25' : (mapMode === 'vector' ? '#8c6f3e' : '#33526b');
+        ctx.lineWidth = 1.4;
         ctx.stroke();
-
-        // Depth Label
-        if (zoom > 15 && contour.points.length > 2) {
-          const midPt = geoToCanvas(contour.points[0][0], contour.points[0][1], width, height);
-          if (midPt.x > 0 && midPt.x < width && midPt.y > 0 && midPt.y < height) {
-            ctx.fillStyle = isNightMode ? 'rgba(239, 68, 68, 0.7)' : 'rgba(56, 189, 248, 0.75)';
-            ctx.font = 'bold 9px monospace';
-            ctx.fillText(`${contour.depthMeters}m`, midPt.x, midPt.y);
-          }
-        }
       });
-    }
 
-    // =========================================================================
-    // 1B. HIGH-RESOLUTION WEB MERCATOR TILES (Live Network + 100% Persistent Offline Cache)
-    // =========================================================================
-    if (mapMode === 'high_res') {
-      renderLiveMapTiles(
-        ctx,
-        liveProvider,
-        zoom,
-        geoToCanvas,
-        canvasToGeo,
-        width,
-        height,
-        triggerTileRedraw,
-        showLiveSeamarks
-      );
-    } else if (mapMode === 'vector') {
-      // High-Definition Marine Nautical Chart (Google Terrain & Hydrography - 100% stable, fast & detailed)
-      renderLiveMapTiles(
-        ctx,
-        'google_terrain',
-        zoom,
-        geoToCanvas,
-        canvasToGeo,
-        width,
-        height,
-        triggerTileRedraw,
-        showLiveSeamarks
-      );
+      WORLD_LANDMASSES.filter(l => l.name.includes('Ashuradeh') || l.name.includes('Ogurchinskiy') || l.name.includes('Snake Island')).forEach((island) => {
+        if (island.points.length < 3) return;
+        const screenPts = island.points.map(([lon, lat]) => geoToCanvas(lon, lat, width, height));
+        drawSmoothPolygon(ctx, screenPts, 0.2);
+        ctx.fillStyle = isNightMode ? '#281a12' : (mapMode === 'vector' ? '#f0e5cd' : '#182b3a');
+        ctx.fill();
+        ctx.strokeStyle = isNightMode ? '#6e4f25' : (mapMode === 'vector' ? '#8c6f3e' : '#33526b');
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      });
+
+      if (showBathymetry && mapMode === 'vector') {
+        BATHYMETRY_CONTOURS.forEach((contour) => {
+          if (contour.points.length < 3) return;
+          const screenPts = contour.points.map(([lon, lat]) => geoToCanvas(lon, lat, width, height));
+
+          let minX = screenPts[0].x, maxX = screenPts[0].x;
+          let minY = screenPts[0].y, maxY = screenPts[0].y;
+          for (let i = 1; i < screenPts.length; i++) {
+            const pt = screenPts[i];
+            if (pt.x < minX) minX = pt.x;
+            if (pt.x > maxX) maxX = pt.x;
+            if (pt.y < minY) minY = pt.y;
+            if (pt.y > maxY) maxY = pt.y;
+          }
+          if (maxX < -cullPad || minX > width + cullPad || maxY < -cullPad || minY > height + cullPad) {
+            return;
+          }
+
+          drawSmoothPolygon(ctx, screenPts, 0.18);
+          if (contour.depthMeters <= 5) {
+            ctx.fillStyle = isNightMode ? '#220b0b' : '#1e5f78';
+          } else if (contour.depthMeters <= 10) {
+            ctx.fillStyle = isNightMode ? '#1c0909' : '#164e63';
+          } else if (contour.depthMeters <= 20) {
+            ctx.fillStyle = isNightMode ? '#160707' : '#0e3b52';
+          } else if (contour.depthMeters <= 50) {
+            ctx.fillStyle = isNightMode ? '#120505' : '#0b2b40';
+          } else if (contour.depthMeters <= 80) {
+            ctx.fillStyle = isNightMode ? '#0e0404' : '#082234';
+          } else {
+            ctx.fillStyle = isNightMode ? '#0a0303' : '#071a28';
+          }
+          ctx.fill();
+          ctx.strokeStyle = isNightMode ? 'rgba(239, 68, 68, 0.28)' : 'rgba(56, 189, 248, 0.3)';
+          ctx.lineWidth = 1.0;
+          ctx.stroke();
+
+          if (activeZoom > 15 && contour.points.length > 2) {
+            const midPt = geoToCanvas(contour.points[0][0], contour.points[0][1], width, height);
+            if (midPt.x > 0 && midPt.x < width && midPt.y > 0 && midPt.y < height) {
+              ctx.fillStyle = isNightMode ? 'rgba(239, 68, 68, 0.7)' : 'rgba(56, 189, 248, 0.75)';
+              ctx.font = 'bold 9px monospace';
+              ctx.fillText(`${contour.depthMeters}m`, midPt.x, midPt.y);
+            }
+          }
+        });
+      }
     }
 
     // =========================================================================
@@ -2886,13 +2854,19 @@ function drawSmoothPolygon(
     }
 
     if (points.length === 0) {
-      setCenter([vesselLon || 51.5, vesselLat || 25.3]);
+      const nextCenter: [number, number] = [vesselLon || 51.5, vesselLat || 25.3];
+      centerRef.current = nextCenter;
+      zoomRef.current = 45;
+      setCenter(nextCenter);
       setZoom(45);
       return;
     }
 
     if (points.length === 1) {
-      setCenter([points[0][0], points[0][1]]);
+      const nextCenter: [number, number] = [points[0][0], points[0][1]];
+      centerRef.current = nextCenter;
+      zoomRef.current = 55;
+      setCenter(nextCenter);
       setZoom(55);
       return;
     }
@@ -2904,6 +2878,7 @@ function drawSmoothPolygon(
 
     const midLon = (minLon + maxLon) / 2;
     const midLat = (minLat + maxLat) / 2;
+    centerRef.current = [midLon, midLat];
     setCenter([midLon, midLat]);
     setAutoFollowVessel(false);
     autoFollowVesselRef.current = false;
@@ -2918,6 +2893,7 @@ function drawSmoothPolygon(
     const zoomY = availableHeight / (dLat * 10);
     const calculatedZoom = Math.max(8, Math.min(220, Math.min(zoomX, zoomY)));
 
+    zoomRef.current = calculatedZoom;
     setZoom(calculatedZoom);
   }, [activeRoute, vesselLat, vesselLon]);
 
@@ -2946,6 +2922,7 @@ function drawSmoothPolygon(
     if (!targetWaypoint) return;
     const midLon = (vesselLon + targetWaypoint.longitude) / 2;
     const midLat = (vesselLat + targetWaypoint.latitude) / 2;
+    centerRef.current = [midLon, midLat];
     setCenter([midLon, midLat]);
     setAutoFollowVessel(false);
     autoFollowVesselRef.current = false;
@@ -3677,7 +3654,11 @@ function drawSmoothPolygon(
         {/* Zoom In Button */}
         <button
           type="button"
-          onClick={() => setZoom((prev) => Math.min(2500000, prev * 1.5))}
+          onClick={() => {
+            const next = Math.min(2500000, zoomRef.current * 1.5);
+            zoomRef.current = next;
+            setZoom(next);
+          }}
           className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl border backdrop-blur-md transition-all shadow-lg flex items-center justify-center ${
             isNightMode 
               ? 'bg-red-950/90 border-red-800 text-red-200 hover:bg-red-900' 
@@ -3691,7 +3672,11 @@ function drawSmoothPolygon(
         {/* Zoom Out Button */}
         <button
           type="button"
-          onClick={() => setZoom((prev) => Math.max(0.4, prev * 0.67))}
+          onClick={() => {
+            const next = Math.max(0.4, zoomRef.current * 0.67);
+            zoomRef.current = next;
+            setZoom(next);
+          }}
           className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl border backdrop-blur-md transition-all shadow-lg flex items-center justify-center ${
             isNightMode 
               ? 'bg-red-950/90 border-red-800 text-red-200 hover:bg-red-900' 
@@ -3856,7 +3841,7 @@ function drawSmoothPolygon(
               <div className="flex flex-col gap-1 mt-1">
                 <span className="text-[9px] text-slate-400 font-bold">Satellite Imagery Source:</span>
                 <div className="grid grid-cols-1 gap-1">
-                  {LIVE_TILE_PROVIDERS.slice(0, 4).map((p) => (
+                  {LIVE_TILE_PROVIDERS.filter(p => p.id !== 'custom').map((p) => (
                     <button
                       key={p.id}
                       type="button"
