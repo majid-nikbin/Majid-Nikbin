@@ -24,6 +24,9 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Set up Gradle & Cache Dependencies
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Set up Node.js LTS
         uses: actions/setup-node@v4
         with:
@@ -78,7 +81,17 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease assembleDebug --no-daemon --stacktrace
+          MAX_ATTEMPTS=3
+          ATTEMPT=1
+          until ./gradlew assembleRelease assembleDebug --no-daemon; do
+            if [ $ATTEMPT -ge $MAX_ATTEMPTS ]; then
+              echo "Gradle build failed after $MAX_ATTEMPTS attempts."
+              exit 1
+            fi
+            echo "Gradle build attempt $ATTEMPT failed (likely transient network/Maven error). Retrying in 10s..."
+            ATTEMPT=$((ATTEMPT + 1))
+            sleep 10
+          done
           mkdir -p ../dist-apk
           if [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
             cp app/build/outputs/apk/release/app-release.apk ../dist-apk/Mariner-Pro-Myket-Release.apk
