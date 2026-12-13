@@ -1283,31 +1283,156 @@ function drawSmoothPolygon(
     }
 
     // =========================================================================
-    // 7. NAUTICAL DEPTH SOUNDINGS (Depth Numbers in meters)
+    // 6B. TRANSPARENT BATHYMETRY ISOBATH CONTOUR OVERLAY (Chart & Satellite)
     // =========================================================================
-    if (showSoundings && zoom >= 15) {
-      NAUTICAL_SOUNDINGS.forEach((snd) => {
-        const pt = geoToCanvas(snd.lon, snd.lat, width, height);
-        if (pt.x > -20 && pt.x < width + 20 && pt.y > -20 && pt.y < height + 20) {
-          let color = '#38bdf8';
-          if (snd.depthMeters <= 20) color = '#38bdf8';
-          else if (snd.depthMeters <= 60) color = '#0ea5e9';
-          else color = '#0284c7';
+    if (showBathymetry && activeZoom >= 10) {
+      BATHYMETRY_CONTOURS.forEach((contour) => {
+        if (contour.points.length < 3) return;
+        const screenPts = contour.points.map(([lon, lat]) => geoToCanvas(lon, lat, width, height));
 
-          if (isNightMode) color = '#f87171';
-
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, 2, 0, Math.PI * 2);
-          ctx.fillStyle = color;
-          ctx.fill();
-
-          ctx.font = 'bold 9px monospace';
-          ctx.fillStyle = isNightMode ? 'rgba(239, 68, 68, 0.9)' : 'rgba(125, 211, 252, 0.95)';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'bottom';
-          ctx.fillText(`${snd.depthMeters}m`, pt.x, pt.y - 3);
+        let minX = screenPts[0].x, maxX = screenPts[0].x;
+        let minY = screenPts[0].y, maxY = screenPts[0].y;
+        for (let i = 1; i < screenPts.length; i++) {
+          const pt = screenPts[i];
+          if (pt.x < minX) minX = pt.x;
+          if (pt.x > maxX) maxX = pt.x;
+          if (pt.y < minY) minY = pt.y;
+          if (pt.y > maxY) maxY = pt.y;
         }
+        if (maxX < -cullPad || minX > width + cullPad || maxY < -cullPad || minY > height + cullPad) {
+          return;
+        }
+
+        ctx.save();
+        drawSmoothPolygon(ctx, screenPts, 0.18);
+        const isShallowContour = contour.depthMeters <= 10;
+        const isShelfContour = contour.depthMeters <= 25;
+
+        if (isNightMode) {
+          ctx.strokeStyle = isShallowContour ? 'rgba(251, 146, 60, 0.72)' : 'rgba(248, 113, 113, 0.42)';
+        } else if (mapMode === 'vector') {
+          ctx.strokeStyle = isShallowContour
+            ? 'rgba(185, 28, 28, 0.65)'
+            : isShelfContour
+            ? 'rgba(146, 64, 14, 0.55)'
+            : 'rgba(30, 58, 138, 0.42)';
+        } else {
+          ctx.strokeStyle = isShallowContour
+            ? 'rgba(251, 146, 60, 0.78)'
+            : isShelfContour
+            ? 'rgba(250, 204, 21, 0.62)'
+            : 'rgba(226, 232, 240, 0.42)';
+        }
+
+        ctx.lineWidth = isShallowContour ? 1.6 : 1.1;
+        ctx.setLineDash(isShallowContour ? [5, 4] : [8, 6]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (activeZoom >= 14 && contour.points.length > 2) {
+          const midPt = geoToCanvas(contour.points[0][0], contour.points[0][1], width, height);
+          if (midPt.x > 16 && midPt.x < width - 16 && midPt.y > 16 && midPt.y < height - 16) {
+            const label = `${contour.depthMeters}m`;
+            ctx.font = 'bold 9px monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.lineJoin = 'round';
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = isNightMode
+              ? 'rgba(20, 5, 5, 0.9)'
+              : mapMode === 'vector'
+              ? 'rgba(255, 255, 255, 0.92)'
+              : 'rgba(2, 6, 23, 0.88)';
+            ctx.strokeText(label, midPt.x, midPt.y);
+            ctx.fillStyle = isNightMode
+              ? '#fca5a5'
+              : mapMode === 'vector'
+              ? (isShallowContour ? '#b91c1c' : '#1e3a8a')
+              : (isShallowContour ? '#fb923c' : '#fde047');
+            ctx.fillText(label, midPt.x, midPt.y);
+          }
+        }
+        ctx.restore();
       });
+    }
+
+    // =========================================================================
+    // 7. NAUTICAL DEPTH SOUNDINGS (High-Contrast Shallow/Deep Depth Numbers in m)
+    // =========================================================================
+    if (showSoundings && activeZoom >= 11) {
+      const occupiedCells = new Set<string>();
+      // Prioritize shallow hazards/shoals first when decluttering overlapping labels
+      const orderedSoundings = [...NAUTICAL_SOUNDINGS].sort((a, b) => a.depthMeters - b.depthMeters);
+
+      ctx.save();
+      ctx.font = 'bold 10px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.lineJoin = 'round';
+
+      orderedSoundings.forEach((snd) => {
+        const pt = geoToCanvas(snd.lon, snd.lat, width, height);
+        if (pt.x <= -20 || pt.x >= width + 20 || pt.y <= -20 || pt.y >= height + 20) return;
+
+        const cellKey = `${Math.round(pt.x / 38)}:${Math.round(pt.y / 22)}`;
+        if (occupiedCells.has(cellKey)) return;
+        occupiedCells.add(cellKey);
+
+        const isShallow = snd.depthMeters <= 10;
+        const isShelf = snd.depthMeters <= 25;
+
+        let dotColor = '#0f172a';
+        let textColor = '#0f172a';
+        let haloColor = 'rgba(255, 255, 255, 0.94)';
+
+        if (isNightMode) {
+          dotColor = isShallow ? '#fb923c' : '#ef4444';
+          textColor = isShallow ? '#fdba74' : '#fca5a5';
+          haloColor = 'rgba(20, 4, 4, 0.92)';
+        } else if (mapMode === 'vector') {
+          // CHART (light blue sea background): dark ink / crimson shoal / amber shelf with crisp white halo
+          if (isShallow) {
+            dotColor = '#dc2626';
+            textColor = '#b91c1c';
+          } else if (isShelf) {
+            dotColor = '#d97706';
+            textColor = '#92400e';
+          } else {
+            dotColor = '#1e293b';
+            textColor = '#0f172a';
+          }
+          haloColor = 'rgba(255, 255, 255, 0.94)';
+        } else {
+          // SATELLITE (dark ocean / turquoise shoal background): coral shoal / gold shelf / pure white deep
+          if (isShallow) {
+            dotColor = '#f97316';
+            textColor = '#fb7185';
+          } else if (isShelf) {
+            dotColor = '#eab308';
+            textColor = '#facc15';
+          } else {
+            dotColor = '#e2e8f0';
+            textColor = '#f8fafc';
+          }
+          haloColor = 'rgba(2, 6, 23, 0.92)';
+        }
+
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, isShallow ? 2.6 : 2.1, 0, Math.PI * 2);
+        ctx.fillStyle = dotColor;
+        ctx.fill();
+        ctx.strokeStyle = haloColor;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        const label = `${snd.depthMeters}m`;
+        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = haloColor;
+        ctx.strokeText(label, pt.x, pt.y - 3.5);
+        ctx.fillStyle = textColor;
+        ctx.fillText(label, pt.x, pt.y - 3.5);
+      });
+      ctx.restore();
     }
 
     // =========================================================================
@@ -3559,8 +3684,8 @@ function drawSmoothPolygon(
         </div>
       )}
 
-      {/* Right Floating Control Tools (Zoom, Fullscreen, Center, Fit, Add/Clear WP & Layers) */}
-      <div className={`absolute ${isFullscreen ? 'top-14 sm:top-15' : 'top-13 sm:top-15'} right-2 sm:right-3.5 flex flex-col gap-1.5 sm:gap-2 pointer-events-auto z-30`}>
+      {/* Right Floating Control Tools (Lowered ~2cm in Fullscreen so Navigation HUD never overlaps) */}
+      <div className={`absolute ${isFullscreen ? 'top-[128px] sm:top-[104px]' : 'top-13 sm:top-15'} right-2 sm:right-3.5 flex flex-col gap-1.5 sm:gap-2 pointer-events-auto z-30`}>
         {/* Fullscreen Toggle Button */}
         <button
           id="btn-toggle-fullscreen"
@@ -3740,7 +3865,7 @@ function drawSmoothPolygon(
 
       {/* Layers & Map Selection Popup (Clean, focused only on Layer Selection) */}
       {showLayersMenu && (
-        <div className={`absolute ${isFullscreen ? 'top-14 sm:top-16' : 'top-14 sm:top-16'} right-12 sm:right-14 z-40 p-3 rounded-2xl border shadow-2xl backdrop-blur-lg flex flex-col gap-2.5 min-w-[260px] max-w-[calc(100vw-60px)] max-h-[80vh] overflow-y-auto text-xs font-sans ${
+        <div className={`absolute ${isFullscreen ? 'top-[128px] sm:top-[104px] max-h-[calc(100vh-148px)]' : 'top-14 sm:top-16 max-h-[80vh]'} right-12 sm:right-14 z-40 p-3 rounded-2xl border shadow-2xl backdrop-blur-lg flex flex-col gap-2.5 min-w-[260px] max-w-[calc(100vw-60px)] overflow-y-auto text-xs font-sans ${
           isNightMode ? 'bg-red-950/95 border-red-800 text-red-200' : 'bg-slate-900/95 border-slate-700 text-slate-200'
         }`} dir="ltr">
           {/* Header */}
