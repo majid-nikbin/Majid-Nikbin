@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   Anchor, 
   Compass, 
@@ -354,7 +355,7 @@ export const Header: React.FC<HeaderProps> = ({
             id="tab-btn-route"
             type="button"
             onClick={() => onTabChange('route')}
-            className={`relative flex items-center justify-center gap-1 sm:gap-2 px-1.5 sm:px-3.5 py-2 rounded-lg text-[11px] sm:text-xs font-bold font-mono transition-all select-none min-w-0 ${
+            className={`relative flex items-center justify-center gap-1 sm:gap-2 px-1 sm:px-3.5 py-2 rounded-lg text-[11px] sm:text-xs font-bold font-mono transition-all select-none whitespace-nowrap shrink-0 min-w-0 ${
               activeTab === 'route'
                 ? isNightMode
                   ? 'bg-red-900/80 text-white border border-red-700 shadow-sm'
@@ -365,7 +366,7 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
           >
             <RouteIcon className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Route</span>
+            <span className="truncate">Chart</span>
             {isNavigating && (
               <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping absolute -top-0.5 -right-0.5" />
             )}
@@ -448,10 +449,10 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* About & Developer Info Modal (Clean & Compact) */}
-      {showAboutModal && (
+      {/* About & Developer Info Modal (Rendered in Portal above all chart toolbars & overlays) */}
+      {showAboutModal && typeof document !== 'undefined' && createPortal(
         <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn"
+          className="fixed inset-0 z-[99999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn"
           onClick={() => setShowAboutModal(false)}
         >
           <div
@@ -774,7 +775,8 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </header>
   );

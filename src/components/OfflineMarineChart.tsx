@@ -2454,10 +2454,11 @@ function drawSmoothPolygon(
     return false;
   }, [geoToCanvas]);
 
-  // Native Touch & Gesture handling on Canvas: Ultra-fluid 360-degree panning with zero frame drop
+  // Native Touch & Gesture handling on Canvas: Ultra-fluid 360-degree panning when Fullscreen;
+  // when NOT fullscreen, allow native vertical page touch-scroll so user can scroll easily past the chart.
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || !isFullscreen) return;
 
     const handleNativeTouchStart = (e: TouchEvent) => {
       if (e.cancelable) e.preventDefault();
@@ -3024,10 +3025,16 @@ function drawSmoothPolygon(
             }`
       }`}
     >
-      {/* Canvas Layer - Edge to Edge in Fullscreen with Native Touch Panning */}
+      {/* Canvas Layer - Edge to Edge in Fullscreen with Native Touch Panning; Scroll-friendly when Embedded */}
       <canvas
         ref={canvasRef}
-        style={{ touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none', width: '100%', height: '100%' }}
+        style={{
+          touchAction: isFullscreen ? 'none' : 'pan-y',
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
+          width: '100%',
+          height: '100%',
+        }}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
@@ -4129,13 +4136,29 @@ function drawSmoothPolygon(
         </div>
       )}
 
-      {/* Bottom Right: Clean Status Badge (Hidden in Fullscreen for spotless view) */}
+      {/* Embedded Mode Guidance Banner & Status Badge (Hidden in Fullscreen) */}
       {!isFullscreen && (
-        <div className={`absolute bottom-3 right-3 px-3 py-1 rounded-lg border text-[10px] font-mono backdrop-blur-md pointer-events-none z-20 shadow-md ${
-          isNightMode ? 'bg-red-950/80 border-red-900 text-red-400' : 'bg-slate-900/80 border-slate-800 text-slate-400'
-        }`}>
-          Zoom: {zoom.toFixed(0)}x • {mapMode === 'high_res' ? `🛰️ High-Res Tiles (${cacheStats.count} cached)` : `📡 100% Offline Vector Chart (${vectorMeta.totalFeatures} features)`}
-        </div>
+        <>
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            className={`absolute bottom-10 left-3 px-2.5 py-1.5 rounded-lg border text-[10px] sm:text-xs font-mono font-semibold backdrop-blur-md z-20 shadow-lg flex items-center gap-1.5 transition-colors cursor-pointer ${
+              isNightMode
+                ? 'bg-red-950/90 border-red-800/80 text-red-200 hover:bg-red-900'
+                : 'bg-slate-900/90 border-cyan-500/40 text-cyan-300 hover:bg-slate-800 hover:text-white'
+            }`}
+            title="Switch to Full Screen for interactive pan, zoom & waypoint tools"
+          >
+            <Maximize2 className="w-3 h-3 shrink-0" />
+            <span>Full screen for pan, zoom &amp; chart control</span>
+          </button>
+
+          <div className={`absolute bottom-3 right-3 px-3 py-1 rounded-lg border text-[10px] font-mono backdrop-blur-md pointer-events-none z-20 shadow-md ${
+            isNightMode ? 'bg-red-950/80 border-red-900 text-red-400' : 'bg-slate-900/80 border-slate-800 text-slate-400'
+          }`}>
+            Zoom: {zoom.toFixed(0)}x • {mapMode === 'high_res' ? `🛰️ High-Res Tiles (${cacheStats.count} cached)` : `📡 100% Offline Vector Chart (${vectorMeta.totalFeatures} features)`}
+          </div>
+        </>
       )}
 
       {/* User Custom Tag Modal */}

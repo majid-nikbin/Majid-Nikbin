@@ -332,7 +332,7 @@ export default function App() {
                 onClick={() => setActiveTab('route')}
                 className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-black font-mono flex items-center gap-2 transition-all shadow-md shadow-cyan-950"
               >
-                <span>View Route & Chart</span>
+                <span>View Chart</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>

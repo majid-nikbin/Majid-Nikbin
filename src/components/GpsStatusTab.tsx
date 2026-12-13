@@ -286,13 +286,13 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
         <div className={`lg:col-span-5 rounded-2xl border p-4 sm:p-5 flex flex-col justify-between gap-4 ${surfaceClass}`}>
           {/* Top Heading Readout, Small Settings Icon & Sky-View Radar */}
           <div className="relative flex flex-col items-center">
-            {/* Top Left Heading / Center Compact Settings Icon / Top Right Cardinal */}
-            <div className="w-full flex items-start justify-between px-1 mb-1 z-10">
-              <div className="flex flex-col pointer-events-none">
+            {/* Top Left Heading / Center Fixed Settings Icon / Top Right Cardinal */}
+            <div className="w-full grid grid-cols-[1fr_auto_1fr] items-start px-1 mb-1 z-10">
+              <div className="flex flex-col pointer-events-none min-w-0">
                 <span className="text-3xl sm:text-4xl font-mono font-bold text-white tabular-nums leading-none">
                   {activeHeading.toString().padStart(3, '0')}°
                 </span>
-                <span className="text-[11px] font-mono text-slate-400 mt-1">
+                <span className="text-[11px] font-mono text-slate-400 mt-1 truncate">
                   {skyOrientation === 'heading' ? 'HDG UP' : 'NORTH UP'}
                   {constellationMode !== 'AUTO' ? ` · ${constellationMode}` : ''}
                 </span>
@@ -304,7 +304,7 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
                 onClick={() => setShowSettings(true)}
                 aria-label="GPS Settings"
                 title="GPS Settings (Units & GNSS Constellation)"
-                className={`w-10 h-10 rounded-xl border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                className={`w-10 h-10 rounded-xl border flex items-center justify-center transition-colors shrink-0 cursor-pointer justify-self-center ${
                   isNightMode
                     ? 'bg-red-950/80 border-red-800/70 text-red-300 hover:bg-red-900'
                     : 'bg-slate-800/80 border-slate-700 text-cyan-300 hover:bg-slate-700 hover:text-white'
@@ -313,7 +313,7 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
                 <Settings className="w-4 h-4" />
               </button>
 
-              <div className="text-right pointer-events-none">
+              <div className="text-right pointer-events-none min-w-0">
                 <span className="text-3xl sm:text-4xl font-mono font-bold text-white leading-none">
                   {activeCardinal}
                 </span>
@@ -804,22 +804,22 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
               </div>
             </div>
 
-            {/* Row 2: Latitude & Longitude */}
-            <div className="grid grid-cols-1 sm:grid-cols-2">
-              <div className={`p-3.5 sm:p-4 text-center sm:border-r border-b sm:border-b-0 ${dividerColor}`}>
-                <div className={`text-[11px] sm:text-xs font-medium mb-1 ${labelTextClass}`}>
+            {/* Row 2: Latitude (Left) & Longitude (Right) side-by-side on one row */}
+            <div className="grid grid-cols-2">
+              <div className={`px-2 py-3 sm:p-4 text-center border-r ${dividerColor} min-w-0`}>
+                <div className={`text-[10px] sm:text-xs font-medium mb-1 ${labelTextClass}`}>
                   Latitude ({coordFormat})
                 </div>
-                <div className="text-xl sm:text-2xl font-mono font-bold text-white tabular-nums">
+                <div className="text-[13px] sm:text-xl font-mono font-bold text-white tabular-nums whitespace-nowrap">
                   {formatCoord(effectiveGps.latitude, false)}
                 </div>
               </div>
 
-              <div className="p-3.5 sm:p-4 text-center">
-                <div className={`text-[11px] sm:text-xs font-medium mb-1 ${labelTextClass}`}>
+              <div className="px-2 py-3 sm:p-4 text-center min-w-0">
+                <div className={`text-[10px] sm:text-xs font-medium mb-1 ${labelTextClass}`}>
                   Longitude ({coordFormat})
                 </div>
-                <div className="text-xl sm:text-2xl font-mono font-bold text-white tabular-nums">
+                <div className="text-[13px] sm:text-xl font-mono font-bold text-white tabular-nums whitespace-nowrap">
                   {formatCoord(effectiveGps.longitude, true)}
                 </div>
               </div>
@@ -990,7 +990,7 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
                 App-Wide GNSS Positioning Source
               </label>
               <p className="text-[11px] text-slate-400 leading-relaxed">
-                Sets the default satellite constellation used across the entire app (GPS, Nav, Route, and NMEA Output). <strong className="text-slate-200">AUTO</strong> is the system default using all available constellations. Only constellations detected by your device hardware are listed below.
+                Sets the default satellite constellation used across the entire app (GPS, Nav, Chart, and NMEA Output). <strong className="text-slate-200">AUTO</strong> is the system default using all available constellations. Only constellations detected by your device hardware are listed below.
               </p>
 
               {isHardwareScanning && (
