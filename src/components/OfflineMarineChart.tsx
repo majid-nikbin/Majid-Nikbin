@@ -88,7 +88,9 @@ import {
   subscribeTileCacheUpdates,
   updateGlobalMarineMap,
   warmTileCacheIndex,
-  preloadBaseRegionalTiles
+  preloadBaseRegionalTiles,
+  refreshCachedSeamarkTiles,
+  getSeamarkSyncInfo
 } from '../utils/marineTileLoader';
 import {
   initVectorMapStore,
@@ -590,6 +592,29 @@ function drawSmoothPolygon(
     renderTriggerRef.current = (renderTriggerRef.current + 1) % 1000;
   }, []);
 
+  const [isRefreshingSeamarks, setIsRefreshingSeamarks] = useState<boolean>(false);
+  const [seamarkSyncInfo, setSeamarkSyncInfo] = useState(() => getSeamarkSyncInfo());
+
+  // Delayed non-blocking periodic refresh (every 5 days) for already-cached OpenSeaMap Seamarks
+  useEffect(() => {
+    if (!isActive || !isOnline || !showLiveSeamarks) return;
+    const info = getSeamarkSyncInfo();
+    setSeamarkSyncInfo(info);
+    if (!info.nextSyncDue) return;
+
+    const timer = setTimeout(() => {
+      refreshCachedSeamarkTiles({ force: false, maxTiles: 250 }).then((res) => {
+        setSeamarkSyncInfo(getSeamarkSyncInfo());
+        if (res.refreshed > 0 || res.removed > 0) {
+          getCachedTileStats().then(setCacheStats);
+          triggerTileRedraw();
+        }
+      });
+    }, 4500);
+
+    return () => clearTimeout(timer);
+  }, [isActive, isOnline, showLiveSeamarks, triggerTileRedraw]);
+
   // Offline Vector Map Storage & Metadata State
   const [vectorMeta, setVectorMeta] = useState<VectorMapMeta>(getVectorMapMeta);
   const [isUpdatingVector, setIsUpdatingVector] = useState(false);
@@ -611,7 +636,11 @@ function drawSmoothPolygon(
       });
       if (res.success) {
         setVectorMeta(res.meta);
-        setPreCacheSuccess(`Vector chart updated (${res.meta.totalFeatures} hydrographic objects) • 100% Offline Ready`);
+        setSeamarkSyncInfo(getSeamarkSyncInfo());
+        const smSuffix = res.seamarksRefreshed && res.seamarksRefreshed > 0
+          ? ` + ${res.seamarksRefreshed} seamarks`
+          : '';
+        setPreCacheSuccess(`Vector chart updated (${res.meta.totalFeatures} objects${smSuffix}) • 100% Offline Ready`);
         setTimeout(() => setPreCacheSuccess(null), 4500);
       } else {
         setPreCacheSuccess('Vector chart is ready for offline navigation.');
@@ -628,6 +657,28 @@ function drawSmoothPolygon(
     }
   }, [isUpdatingVector, triggerTileRedraw]);
 
+  const handleManualRefreshSeamarks = useCallback(async () => {
+    if (isRefreshingSeamarks) return;
+    setIsRefreshingSeamarks(true);
+    try {
+      const res = await refreshCachedSeamarkTiles({ force: true, maxTiles: 350 });
+      setSeamarkSyncInfo(getSeamarkSyncInfo());
+      getCachedTileStats().then(setCacheStats);
+      triggerTileRedraw();
+      if (res.refreshed > 0 || res.removed > 0) {
+        setPreCacheSuccess(`Seamarks updated (${res.refreshed} refreshed)`);
+      } else {
+        setPreCacheSuccess('OpenSeaMap Seamarks are up to date.');
+      }
+      setTimeout(() => setPreCacheSuccess(null), 3500);
+    } catch {
+      setPreCacheSuccess('Could not refresh seamarks (check connection).');
+      setTimeout(() => setPreCacheSuccess(null), 3000);
+    } finally {
+      setIsRefreshingSeamarks(false);
+    }
+  }, [isRefreshingSeamarks, triggerTileRedraw]);
+
   const handleUpdateGlobalMap = useCallback(async () => {
     if (mapMode === 'vector') {
       await handleUpdateVectorMap();
@@ -636,12 +687,14 @@ function drawSmoothPolygon(
 
     if (isUpdatingMap) return;
     setIsUpdatingMap(true);
-    setPreCacheSuccess('Updating global maritime charts & vector channels...');
+    setPreCacheSuccess('Updating global maritime charts & seamarks...');
     try {
       const res = await updateGlobalMarineMap(liveProvider, (done, total) => {
         setUpdateProgress({ done, total });
       });
-      setPreCacheSuccess(`Marine chart updated (${res.total} tiles) • 100% Offline Ready`);
+      setSeamarkSyncInfo(getSeamarkSyncInfo());
+      const smSuffix = res.seamarksRefreshed > 0 ? ` + ${res.seamarksRefreshed} seamarks` : '';
+      setPreCacheSuccess(`Marine chart updated (${res.total} tiles${smSuffix}) • 100% Offline Ready`);
       setTimeout(() => setPreCacheSuccess(null), 4000);
       getCachedTileStats().then(setCacheStats);
       triggerTileRedraw();
@@ -4039,8 +4092,8 @@ function drawSmoothPolygon(
               />
             </label>
 
-            {/* OpenSeaMap Seamarks */}
-            {mapMode === 'high_res' && (
+            {/* OpenSeaMap Seamarks (available in both Chart & Satellite modes, auto-refreshed every 5 days) */}
+            <div className="flex flex-col gap-1">
               <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-cyan-400 text-[11px]">
                 <span className="flex items-center gap-1.5">
                   <Anchor className="w-3.5 h-3.5 text-cyan-400" />
@@ -4053,7 +4106,26 @@ function drawSmoothPolygon(
                   className="rounded accent-cyan-500"
                 />
               </label>
-            )}
+              {showLiveSeamarks && (
+                <div className="flex items-center justify-between pl-5 pr-0.5 text-[9px] text-slate-400 font-mono">
+                  <span>
+                    Auto-sync: 5d • {seamarkSyncInfo.lastSyncAt
+                      ? new Date(seamarkSyncInfo.lastSyncAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+                      : 'Pending'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleManualRefreshSeamarks}
+                    disabled={isRefreshingSeamarks || !isOnline}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-cyan-300 transition-colors"
+                    title="Refresh cached seamarks now"
+                  >
+                    <RefreshCw className={`w-2.5 h-2.5 ${isRefreshingSeamarks ? 'animate-spin' : ''}`} />
+                    <span>Sync</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             {/* Oil Rigs */}
             <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-cyan-400 text-[11px]">

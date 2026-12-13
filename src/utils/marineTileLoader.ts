@@ -85,6 +85,11 @@ export const LIVE_TILE_PROVIDERS: TileProviderOption[] = [
 export const TILE_CACHE_NAME = 'mariner_live_tiles_v2';
 const WORKING_AREAS_STORAGE_KEY = 'mariner_working_areas_v1';
 const CUSTOM_TILE_STORAGE_KEY = 'mariner_custom_tile_url_v1';
+const SEAMARK_LAST_SYNC_KEY = 'mariner_seamark_last_sync_v1';
+
+// Periodic seamark refresh window (every 5 days) — keeps buoys/pipelines current with near-zero overhead
+export const SEAMARK_REFRESH_INTERVAL_MS = 5 * 24 * 60 * 60 * 1000;
+const SEAMARK_FETCHED_HEADER = 'X-Seamark-Fetched-At';
 
 // Mobile-safe high-speed LRU memory cache for active viewport rendering
 // Separate pinned base cache (z <= 5) ensures regional/world parent tiles are never evicted during zooming
@@ -93,6 +98,8 @@ const BASE_TILE_CACHE = new Map<string, HTMLImageElement>();
 const TILE_BLOB_URLS = new Map<string, string>();
 const PENDING_REQUESTS = new Set<string>();
 const FAILED_TILE_COOLDOWN = new Map<string, number>();
+const EMPTY_SEAMARK_TILES = new Set<string>();
+const SEAMARK_REVALIDATED_SESSION = new Set<string>();
 const MAX_MEMORY_CACHE = 420;
 const MAX_BASE_CACHE = 160;
 const TILE_RETRY_COOLDOWN_MS = 12000;
@@ -427,6 +434,113 @@ function loadDirectImageNoCors(
   });
 }
 
+function isSeamarkUrl(url: string): boolean {
+  return url.includes('tiles.openseamap.org/seamark/');
+}
+
+function seamarkKeyFromUrl(url: string): string | null {
+  const match = url.match(/tiles\.openseamap\.org\/seamark\/(\d+)\/(\d+)\/(\d+)\.png/i);
+  if (!match) return null;
+  return `seamark:${match[1]}:${match[2]}:${match[3]}`;
+}
+
+function readSeamarkFetchedAt(resp: Response): number {
+  const customTs = Number(resp.headers.get(SEAMARK_FETCHED_HEADER));
+  if (Number.isFinite(customTs) && customTs > 0) return customTs;
+  const dateHeader = resp.headers.get('date');
+  if (dateHeader) {
+    const parsed = Date.parse(dateHeader);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return 0;
+}
+
+async function storeTileResponseInCache(
+  cache: Cache,
+  url: string,
+  resp: Response,
+  blob?: Blob
+): Promise<void> {
+  if (isSeamarkUrl(url)) {
+    const tileBlob = blob || (await resp.clone().blob());
+    if (!tileBlob || tileBlob.size < 90) return;
+    const headers = new Headers();
+    headers.set('Content-Type', resp.headers.get('Content-Type') || 'image/png');
+    headers.set(SEAMARK_FETCHED_HEADER, String(Date.now()));
+    const wrapped = new Response(tileBlob, {
+      status: 200,
+      statusText: 'OK',
+      headers,
+    });
+    await cache.put(url, wrapped);
+  } else {
+    await cache.put(url, resp);
+  }
+  CACHED_URLS_SET.add(url);
+}
+
+// Low-priority background queue for stale-while-revalidate seamark updates (max 2 concurrent)
+const seamarkBgQueue: Array<{ url: string; key: string; onLoaded?: () => void }> = [];
+let activeSeamarkBgWorkers = 0;
+
+function runNextSeamarkBgTask() {
+  while (activeSeamarkBgWorkers < 2 && seamarkBgQueue.length > 0) {
+    const task = seamarkBgQueue.shift();
+    if (!task) break;
+    activeSeamarkBgWorkers++;
+    (async () => {
+      try {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+        const resp = await fetch(task.url, {
+          mode: 'cors',
+          cache: 'no-cache',
+          signal: controller?.signal,
+        });
+        if (timer) clearTimeout(timer);
+
+        const cache = await getOrOpenTileCache();
+        if (resp.ok) {
+          const blob = await resp.blob();
+          if (blob.size >= 90) {
+            if (cache) {
+              await storeTileResponseInCache(cache, task.url, resp, blob);
+              notifyCacheUpdated();
+            }
+            await decodeBlobIntoMemory(blob, task.key, task.onLoaded);
+          }
+        } else if (resp.status === 404) {
+          // Seamark removed in latest OpenSeaMap update: purge stale cached tile
+          EMPTY_SEAMARK_TILES.add(task.url);
+          if (cache) {
+            await cache.delete(task.url);
+            CACHED_URLS_SET.delete(task.url);
+            notifyCacheUpdated();
+          }
+          if (hasMemoryTile(task.key)) {
+            releaseMemoryTile(task.key);
+            if (task.onLoaded) task.onLoaded();
+          }
+        }
+      } catch {
+        // Keep existing cached tile silently if network unavailable
+      } finally {
+        activeSeamarkBgWorkers--;
+        runNextSeamarkBgTask();
+      }
+    })();
+  }
+}
+
+function queueSeamarkBackgroundRefresh(url: string, key: string, onLoaded?: () => void) {
+  if (SEAMARK_REVALIDATED_SESSION.has(url)) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  SEAMARK_REVALIDATED_SESSION.add(url);
+  if (seamarkBgQueue.length > 40) return; // Cap queue so panning stays ultra-light
+  seamarkBgQueue.push({ url, key, onLoaded });
+  runNextSeamarkBgTask();
+}
+
 /**
  * Saves a URL into persistent CacheStorage (only marks CACHED_URLS_SET after put succeeds).
  */
@@ -438,8 +552,7 @@ export async function saveUrlToPersistentCache(url: string): Promise<void> {
     if (!cache) return;
     const resp = await fetch(url, { mode: 'cors' });
     if (resp.ok) {
-      await cache.put(url, resp);
-      CACHED_URLS_SET.add(url);
+      await storeTileResponseInCache(cache, url, resp);
       notifyCacheUpdated();
     }
   } catch {
@@ -462,6 +575,11 @@ function requestTileImage(
   onLoaded?: () => void,
   fallbackUrls: string[] = []
 ): HTMLImageElement | null {
+  const isSeamark = key.startsWith('seamark:');
+  if (isSeamark && EMPTY_SEAMARK_TILES.has(url)) {
+    return null;
+  }
+
   // 1. Instant Memory Cache check
   const memImg = getMemoryTile(key);
   if (memImg) {
@@ -495,6 +613,13 @@ function requestTileImage(
               const ok = await decodeBlobIntoMemory(blob, key, onLoaded);
               if (ok) {
                 CACHED_URLS_SET.add(candidateUrl);
+                // Stale-while-revalidate for OpenSeaMap Seamarks older than 5 days
+                if (isSeamark) {
+                  const fetchedAt = readSeamarkFetchedAt(cachedResp);
+                  if (!fetchedAt || Date.now() - fetchedAt >= SEAMARK_REFRESH_INTERVAL_MS) {
+                    queueSeamarkBackgroundRefresh(candidateUrl, key, onLoaded);
+                  }
+                }
                 return;
               }
             }
@@ -527,13 +652,16 @@ function requestTileImage(
             if (decoded) {
               if (cache) {
                 try {
-                  await cache.put(candidateUrl, respForCache);
-                  CACHED_URLS_SET.add(candidateUrl);
+                  await storeTileResponseInCache(cache, candidateUrl, respForCache, blob);
                   notifyCacheUpdated();
                 } catch {}
               }
               return;
             }
+          } else if (isSeamark && resp.status === 404) {
+            // OpenSeaMap returns 404 for open sea squares with no buoys/marks; cache negative hit for session
+            EMPTY_SEAMARK_TILES.add(candidateUrl);
+            return;
           }
           // HTTP 404 / 403 / empty tile -> continue to next fallback URL
         } catch (err) {
@@ -948,6 +1076,138 @@ export function preloadBaseRegionalTiles(centerLon: number, centerLat: number, p
   }
 }
 
+export function getSeamarkSyncInfo(): {
+  lastSyncAt: number | null;
+  nextSyncDue: boolean;
+  daysSinceSync: number | null;
+} {
+  try {
+    const raw = localStorage.getItem(SEAMARK_LAST_SYNC_KEY);
+    const ts = raw ? Number(raw) : 0;
+    if (Number.isFinite(ts) && ts > 0) {
+      const elapsed = Math.max(0, Date.now() - ts);
+      return {
+        lastSyncAt: ts,
+        nextSyncDue: elapsed >= SEAMARK_REFRESH_INTERVAL_MS,
+        daysSinceSync: Math.floor(elapsed / (24 * 60 * 60 * 1000)),
+      };
+    }
+  } catch {}
+  return { lastSyncAt: null, nextSyncDue: true, daysSinceSync: null };
+}
+
+/**
+ * Lightweight periodic refresher for cached OpenSeaMap Seamark tiles.
+ * Only refreshes tiles already cached on the device that are older than SEAMARK_REFRESH_INTERVAL_MS (5 days),
+ * preventing app bloat and avoiding unnecessary open-ocean requests.
+ */
+let isSeamarkRefreshRunning = false;
+export async function refreshCachedSeamarkTiles(options?: {
+  force?: boolean;
+  maxTiles?: number;
+  onProgress?: (done: number, total: number) => void;
+}): Promise<{ refreshed: number; skipped: number; removed: number; total: number }> {
+  const force = options?.force ?? false;
+  const maxTiles = options?.maxTiles ?? 350;
+
+  if (typeof window === 'undefined' || !('caches' in window)) {
+    return { refreshed: 0, skipped: 0, removed: 0, total: 0 };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { refreshed: 0, skipped: 0, removed: 0, total: 0 };
+  }
+  if (isSeamarkRefreshRunning) {
+    return { refreshed: 0, skipped: 0, removed: 0, total: 0 };
+  }
+
+  const syncInfo = getSeamarkSyncInfo();
+  if (!force && syncInfo.lastSyncAt && !syncInfo.nextSyncDue) {
+    return { refreshed: 0, skipped: 0, removed: 0, total: 0 };
+  }
+
+  isSeamarkRefreshRunning = true;
+  let refreshed = 0;
+  let skipped = 0;
+  let removed = 0;
+
+  try {
+    const cache = await getOrOpenTileCache();
+    if (!cache) return { refreshed: 0, skipped: 0, removed: 0, total: 0 };
+
+    const keys = await cache.keys();
+    const seamarkRequests = keys.filter(req => isSeamarkUrl(req.url));
+    if (seamarkRequests.length === 0) {
+      try { localStorage.setItem(SEAMARK_LAST_SYNC_KEY, String(Date.now())); } catch {}
+      return { refreshed: 0, skipped: 0, removed: 0, total: 0 };
+    }
+
+    const candidates = seamarkRequests.slice(0, maxTiles);
+    const total = candidates.length;
+    let done = 0;
+    let cursor = 0;
+    const now = Date.now();
+    const CONCURRENCY = 3;
+
+    const worker = async () => {
+      while (cursor < candidates.length) {
+        const req = candidates[cursor++];
+        try {
+          const existing = await cache.match(req.url);
+          const fetchedAt = existing ? readSeamarkFetchedAt(existing) : 0;
+          const isStale = !fetchedAt || now - fetchedAt >= SEAMARK_REFRESH_INTERVAL_MS;
+
+          if (!force && !isStale) {
+            skipped++;
+          } else {
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+            try {
+              const resp = await fetch(req.url, {
+                mode: 'cors',
+                cache: 'no-cache',
+                signal: controller?.signal,
+              });
+              if (timer) clearTimeout(timer);
+
+              const memKey = seamarkKeyFromUrl(req.url);
+              if (resp.ok) {
+                const blob = await resp.blob();
+                if (blob.size >= 90) {
+                  await storeTileResponseInCache(cache, req.url, resp, blob);
+                  if (memKey && hasMemoryTile(memKey)) {
+                    await decodeBlobIntoMemory(blob, memKey);
+                  }
+                  refreshed++;
+                }
+              } else if (resp.status === 404) {
+                await cache.delete(req.url);
+                CACHED_URLS_SET.delete(req.url);
+                EMPTY_SEAMARK_TILES.add(req.url);
+                if (memKey) releaseMemoryTile(memKey);
+                removed++;
+              }
+            } catch {
+              if (timer) clearTimeout(timer);
+            }
+          }
+        } catch {}
+
+        done++;
+        if (options?.onProgress) options.onProgress(done, total);
+      }
+    };
+
+    await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+    try { localStorage.setItem(SEAMARK_LAST_SYNC_KEY, String(Date.now())); } catch {}
+    if (refreshed > 0 || removed > 0) {
+      notifyCacheUpdated();
+    }
+    return { refreshed, skipped, removed, total };
+  } finally {
+    isSeamarkRefreshRunning = false;
+  }
+}
+
 export async function getCachedTileStats(): Promise<{ count: number; estimatedMb: number }> {
   try {
     if (typeof window !== 'undefined' && 'caches' in window) {
@@ -972,11 +1232,14 @@ export async function clearTileCache(): Promise<boolean> {
       TILE_BLOB_URLS.clear();
       PENDING_REQUESTS.clear();
       FAILED_TILE_COOLDOWN.clear();
+      EMPTY_SEAMARK_TILES.clear();
+      SEAMARK_REVALIDATED_SESSION.clear();
       CACHED_URLS_SET.clear();
       isCacheIndexLoaded = false;
       cacheIndexPromise = null;
       globalCacheInstance = null;
       localStorage.removeItem(WORKING_AREAS_STORAGE_KEY);
+      localStorage.removeItem(SEAMARK_LAST_SYNC_KEY);
       notifyCacheUpdated(true);
       return true;
     }
@@ -1026,7 +1289,8 @@ export async function preCacheAreaTiles(
   minZoom: number = 5,
   maxZoom: number = 14,
   onProgress?: (done: number, total: number, currentZoom: number) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  includeSeamarks: boolean = true
 ): Promise<{ success: boolean; downloaded: number; total: number }> {
   if (typeof window === 'undefined' || !('caches' in window)) {
     return { success: false, downloaded: 0, total: 0 };
@@ -1063,30 +1327,74 @@ export async function preCacheAreaTiles(
     if (!uniqueUrlsMap.has(t.url)) uniqueUrlsMap.set(t.url, t);
   });
 
-  const finalTiles = Array.from(uniqueUrlsMap.values()).slice(0, 4000);
+  // Also include OpenSeaMap Seamark overlay tiles (z=8..15, capped cleanly at 500) so buoys & pipelines work offline
+  const seamarkTiles: Array<{ url: string; z: number; x: number; y: number }> = [];
+  if (includeSeamarks && maxZoom >= 8) {
+    const smMinZ = Math.max(8, minZoom);
+    const smMaxZ = Math.min(15, maxZoom);
+    for (let z = smMinZ; z <= smMaxZ && seamarkTiles.length < 500; z++) {
+      const numTiles = 1 << z;
+      const minTileX = Math.max(0, Math.min(numTiles - 1, Math.floor(((minLon + 180) / 360) * numTiles)));
+      const maxTileX = Math.max(0, Math.min(numTiles - 1, Math.floor(((maxLon + 180) / 360) * numTiles)));
+      const minTileY = Math.max(0, Math.min(numTiles - 1, latToTileY(maxLat, numTiles)));
+      const maxTileY = Math.max(0, Math.min(numTiles - 1, latToTileY(minLat, numTiles)));
+
+      for (let tx = minTileX; tx <= maxTileX && seamarkTiles.length < 500; tx++) {
+        for (let ty = minTileY; ty <= maxTileY && seamarkTiles.length < 500; ty++) {
+          const sUrl = getOpenSeaMapTileUrl(z, tx, ty);
+          if (!EMPTY_SEAMARK_TILES.has(sUrl)) {
+            seamarkTiles.push({ url: sUrl, z, x: tx, y: ty });
+          }
+        }
+      }
+    }
+  }
+
+  const finalTiles = [
+    ...Array.from(uniqueUrlsMap.values()).slice(0, 3500),
+    ...seamarkTiles,
+  ];
   const total = finalTiles.length;
   let done = 0;
 
   // 12 parallel download workers for maximum speed
   const CONCURRENCY = 12;
   let cursor = 0;
+  const now = Date.now();
 
   const worker = async () => {
     while (cursor < finalTiles.length) {
       if (signal?.aborted) return;
       const index = cursor++;
       const item = finalTiles[index];
+      const isSm = isSeamarkUrl(item.url);
 
       try {
-        if (!CACHED_URLS_SET.has(item.url)) {
-          const already = await cache.match(item.url);
-          if (already) {
-            CACHED_URLS_SET.add(item.url);
-          } else {
-            const resp = await fetch(item.url, { mode: 'cors' });
-            if (resp.ok) {
-              await cache.put(item.url, resp);
-              CACHED_URLS_SET.add(item.url);
+        const already = await cache.match(item.url);
+        let shouldFetch = !already;
+
+        if (already) {
+          CACHED_URLS_SET.add(item.url);
+          if (isSm) {
+            const fetchedAt = readSeamarkFetchedAt(already);
+            if (!fetchedAt || now - fetchedAt >= SEAMARK_REFRESH_INTERVAL_MS) {
+              shouldFetch = true;
+            }
+          }
+        }
+
+        if (shouldFetch) {
+          const resp = await fetch(item.url, {
+            mode: 'cors',
+            cache: isSm && already ? 'no-cache' : 'default',
+          });
+          if (resp.ok) {
+            await storeTileResponseInCache(cache, item.url, resp);
+          } else if (isSm && resp.status === 404) {
+            EMPTY_SEAMARK_TILES.add(item.url);
+            if (already) {
+              await cache.delete(item.url);
+              CACHED_URLS_SET.delete(item.url);
             }
           }
         }
@@ -1226,11 +1534,18 @@ export async function autoDownloadGlobalMarineOverview(
 }
 
 /**
- * User-triggered Map Update: Refreshes global maritime routes, coastlines, and navigational channels.
+ * User-triggered Map Update: Refreshes global maritime routes, coastlines, navigational channels,
+ * and cached OpenSeaMap Seamarks (if >= 5 days old).
  */
 export async function updateGlobalMarineMap(
   provider: LiveTileProvider = 'google_terrain',
   onProgress?: (done: number, total: number) => void
-): Promise<{ success: boolean; total: number }> {
-  return await autoDownloadGlobalMarineOverview(provider, onProgress);
+): Promise<{ success: boolean; total: number; seamarksRefreshed: number }> {
+  const baseRes = await autoDownloadGlobalMarineOverview(provider, onProgress);
+  const smRes = await refreshCachedSeamarkTiles({ force: false, maxTiles: 350 });
+  return {
+    success: baseRes.success,
+    total: baseRes.total,
+    seamarksRefreshed: smRes.refreshed,
+  };
 }

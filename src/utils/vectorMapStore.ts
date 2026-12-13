@@ -43,7 +43,8 @@ import {
 } from './marineMapData';
 
 import {
-  autoDownloadGlobalMarineOverview
+  autoDownloadGlobalMarineOverview,
+  refreshCachedSeamarkTiles
 } from './marineTileLoader';
 
 export interface VectorMapMeta {
@@ -257,7 +258,7 @@ async function seedVectorMapToDB(db: IDBDatabase): Promise<void> {
  */
 export async function updateVectorMapStore(
   onProgress?: (progressPercent: number) => void
-): Promise<{ success: boolean; meta: VectorMapMeta }> {
+): Promise<{ success: boolean; meta: VectorMapMeta; seamarksRefreshed?: number }> {
   try {
     if (onProgress) onProgress(15);
     // Refresh memory cache from pristine geometry sources
@@ -282,9 +283,12 @@ export async function updateVectorMapStore(
     // Also download / verify persistent high-res nautical chart tiles
     if (onProgress) onProgress(55);
     await autoDownloadGlobalMarineOverview('google_terrain', (done, total) => {
-      const p = Math.min(95, 55 + Math.round((done / Math.max(1, total)) * 40));
+      const p = Math.min(88, 55 + Math.round((done / Math.max(1, total)) * 33));
       if (onProgress) onProgress(p);
     });
+
+    // Periodically refresh cached OpenSeaMap Seamark tiles (every 5 days)
+    const smRes = await refreshCachedSeamarkTiles({ force: false, maxTiles: 350 });
 
     const updatedDate = getEnglishDateString();
     cachedMeta.lastUpdatedAt = updatedDate;
@@ -296,11 +300,11 @@ export async function updateVectorMapStore(
     if (onProgress) onProgress(100);
     notifyMetaUpdated();
 
-    return { success: true, meta: cachedMeta };
+    return { success: true, meta: cachedMeta, seamarksRefreshed: smRes.refreshed };
   } catch (err) {
     console.error('Failed to update vector map store:', err);
     if (onProgress) onProgress(100);
-    return { success: false, meta: cachedMeta };
+    return { success: false, meta: cachedMeta, seamarksRefreshed: 0 };
   }
 }
 
