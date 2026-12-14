@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   LocateFixed,
   RefreshCw,
@@ -136,7 +136,13 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
   const safeTrueHeading = Number.isFinite(compass.trueHeading) ? compass.trueHeading : 0;
   const activeHeading = ((Math.round(safeTrueHeading) % 360) + 360) % 360;
   const activeCardinal = headingToCardinal(safeTrueHeading);
-  const skyRotation = skyOrientation === 'heading' ? -safeTrueHeading : 0;
+
+  // Unwrap continuous rotation angle so passing 0°/360° never triggers a 360° spin jump
+  const desiredSkyRotation = skyOrientation === 'heading' ? -safeTrueHeading : 0;
+  const continuousSkyRotationRef = useRef<number>(desiredSkyRotation);
+  const rotationDelta = ((((desiredSkyRotation - continuousSkyRotationRef.current) % 360) + 540) % 360) - 180;
+  continuousSkyRotationRef.current += rotationDelta;
+  const skyRotation = continuousSkyRotationRef.current;
 
   // Sky circle geometry (360x360 viewBox, center 180,180, horizon radius 142)
   const cx = 180;
@@ -368,8 +374,12 @@ export const GpsStatusTab: React.FC<GpsStatusTabProps> = ({
 
                 {/* Rotating Sky Sphere Group */}
                 <g
-                  transform={`rotate(${skyRotation} ${cx} ${cy})`}
-                  style={{ transition: 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1)' }}
+                  style={{
+                    transform: `rotate(${skyRotation}deg)`,
+                    transformOrigin: '50% 50%',
+                    transformBox: 'view-box',
+                    transition: 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1)',
+                  }}
                 >
                   {/* Sky Backdrop & Outer Horizon Ring */}
                   <circle
