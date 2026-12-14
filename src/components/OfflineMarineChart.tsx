@@ -100,6 +100,13 @@ import {
   VectorMapMeta
 } from '../utils/vectorMapStore';
 
+// Pre-computed static datasets (zero per-frame sorting/filtering overhead)
+const SORTED_NAUTICAL_SOUNDINGS = [...NAUTICAL_SOUNDINGS].sort((a, b) => a.depthMeters - b.depthMeters);
+const SPECIAL_ISLAND_LANDMASSES = WORLD_LANDMASSES.filter(
+  (l) => l.name.includes('Ashuradeh') || l.name.includes('Ogurchinskiy') || l.name.includes('Snake Island')
+);
+const getChartDpr = () => (typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1);
+
 interface OfflineMarineChartProps {
   gps: GpsData;
   compass: CompassData;
@@ -177,8 +184,6 @@ export const OfflineMarineChart: React.FC<OfflineMarineChartProps> = ({
 
   // Zoom level: 5 = world view, 800 = harbor close-up
   const [zoom, setZoom] = useState<number>(55);
-  const [isDragging, setIsDragging] = useState<boolean>(false);
-  const [dragStart, setDragStart] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [autoFollowVessel, setAutoFollowVessel] = useState<boolean>(true);
   const [cursorCoords, setCursorCoords] = useState<{ lat: number; lon: number } | null>(null);
 
@@ -270,8 +275,9 @@ export const OfflineMarineChart: React.FC<OfflineMarineChartProps> = ({
     });
   }, [isAddWaypointMode, onToggleAddWaypointMode]);
 
-  // Touch & Drag tracking for smooth panning and pinch-to-zoom
+  // Touch & Drag tracking for smooth panning, inertia glide, and midpoint pinch-to-zoom
   const touchDistanceRef = useRef<number | null>(null);
+  const lastPinchMidRef = useRef<{ x: number; y: number } | null>(null);
   const touchStartTimeRef = useRef<number>(0);
   const touchStartPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const isDraggingRef = useRef<boolean>(false);
@@ -283,6 +289,28 @@ export const OfflineMarineChart: React.FC<OfflineMarineChartProps> = ({
   const centerRef = useRef<[number, number]>(center);
   const animPhaseRef = useRef<number>(0);
   const renderTriggerRef = useRef<number>(0);
+
+  // On-demand 60fps frame scheduler, inertia momentum & animated zoom state
+  const rafIdRef = useRef<number | null>(null);
+  const lastFrameTimeRef = useRef<number>(0);
+  const lastMoveSampleTimeRef = useRef<number>(0);
+  const panVelocityRef = useRef<{ vx: number; vy: number }>({ vx: 0, vy: 0 });
+  const zoomAnimRef = useRef<{
+    startTime: number;
+    duration: number;
+    startZoom: number;
+    targetZoom: number;
+    anchorX: number;
+    anchorY: number;
+    anchorLon: number;
+    anchorLat: number;
+    followVessel: boolean;
+  } | null>(null);
+  const renderChartRef = useRef<() => void>(() => {});
+  const isActiveRef = useRef<boolean>(isActive);
+  isActiveRef.current = isActive;
+  const wheelSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const lastValidGpsHeadingRef = useRef<number | null>(null);
   if (gps.heading !== null && !isNaN(gps.heading)) {
     lastValidGpsHeadingRef.current = gps.heading;
@@ -322,13 +350,23 @@ export const OfflineMarineChart: React.FC<OfflineMarineChartProps> = ({
     customAnchorOffsetRef.current = customAnchorOffset;
   }, [customAnchorOffset]);
 
-  // Keep zoom and center refs in sync
+  // Keep zoom and center refs in sync without overriding active gestures/animations
   useEffect(() => {
-    zoomRef.current = zoom;
+    if (!zoomAnimRef.current && !isPinchingRef.current) {
+      zoomRef.current = zoom;
+    }
   }, [zoom]);
 
   useEffect(() => {
-    centerRef.current = center;
+    if (
+      !isDraggingRef.current &&
+      !isPinchingRef.current &&
+      !zoomAnimRef.current &&
+      Math.abs(panVelocityRef.current.vx) < 0.01 &&
+      Math.abs(panVelocityRef.current.vy) < 0.01
+    ) {
+      centerRef.current = center;
+    }
   }, [center]);
 
   // Synchronize autoFollowVessel and vessel position refs to eliminate stale closure glitches
@@ -588,9 +626,162 @@ function drawSmoothPolygon(
     };
   }, [geoToCanvas]);
 
+  const scheduleRender = useCallback(() => {
+    if (!isActiveRef.current || rafIdRef.current !== null) return;
+    rafIdRef.current = requestAnimationFrame(function frameStep(now: number) {
+      rafIdRef.current = null;
+      if (!isActiveRef.current) return;
+
+      const prevTime = lastFrameTimeRef.current || now;
+      const dt = Math.min(48, Math.max(4, now - prevTime));
+      lastFrameTimeRef.current = now;
+
+      let keepAnimating = false;
+
+      // 1. Step smooth logarithmic zoom animation (+ / - / double-tap)
+      const za = zoomAnimRef.current;
+      if (za) {
+        const elapsed = now - za.startTime;
+        const t = Math.min(1, elapsed / za.duration);
+        const ease = 1 - Math.pow(1 - t, 3);
+        const nextZoom = za.startZoom * Math.pow(za.targetZoom / za.startZoom, ease);
+        zoomRef.current = nextZoom;
+
+        if (za.followVessel) {
+          centerRef.current = [vesselLonRef.current, vesselLatRef.current];
+        } else {
+          const canvas = canvasRef.current;
+          const dpr = getChartDpr();
+          const w = canvas ? canvas.width / dpr : 800;
+          const h = canvas ? canvas.height / dpr : 600;
+          const worldPixels = nextZoom * 3600;
+          const targetPx = lonToMercatorX(za.anchorLon) * worldPixels;
+          const targetPy = latToMercatorY(za.anchorLat) * worldPixels;
+          const focusX = w / 2 + screenAnchorOffsetRef.current.x;
+          const focusY = h / 2 + screenAnchorOffsetRef.current.y;
+          const dxS = za.anchorX - focusX;
+          const dyS = za.anchorY - focusY;
+          const rot = mapRotationRadRef.current;
+          const unrotDx = rot !== 0 ? dxS * Math.cos(rot) + dyS * Math.sin(rot) : dxS;
+          const unrotDy = rot !== 0 ? -dxS * Math.sin(rot) + dyS * Math.cos(rot) : dyS;
+          const newCx = targetPx - unrotDx;
+          const newCy = targetPy - unrotDy;
+          let newCenterLon = mercatorXToLon(newCx / worldPixels);
+          newCenterLon = ((newCenterLon + 180) % 360 + 360) % 360 - 180;
+          const newCenterLat = mercatorYToLat(newCy / worldPixels);
+          centerRef.current = [newCenterLon, Math.max(-85, Math.min(85, newCenterLat))];
+        }
+
+        if (t >= 1) {
+          zoomAnimRef.current = null;
+          setZoom(zoomRef.current);
+          setCenter([centerRef.current[0], centerRef.current[1]]);
+        } else {
+          keepAnimating = true;
+        }
+      }
+
+      // 2. Step inertial momentum glide after swipe release
+      const vel = panVelocityRef.current;
+      if (!isDraggingRef.current && !isPinchingRef.current && (Math.abs(vel.vx) > 0.02 || Math.abs(vel.vy) > 0.02)) {
+        const dx = vel.vx * dt;
+        const dy = vel.vy * dt;
+        const rot = mapRotationRadRef.current;
+        const cosR = Math.cos(rot);
+        const sinR = Math.sin(rot);
+        const dx0 = dx * cosR + dy * sinR;
+        const dy0 = -dx * sinR + dy * cosR;
+
+        const worldPixels = zoomRef.current * 3600;
+        const dLon = (dx0 / worldPixels) * 360;
+        const cy = latToMercatorY(centerRef.current[1]) * worldPixels;
+        const newLat = mercatorYToLat((cy - dy0) / worldPixels);
+        let newLon = centerRef.current[0] - dLon;
+        newLon = ((newLon + 180) % 360 + 360) % 360 - 180;
+        centerRef.current = [newLon, Math.max(-85, Math.min(85, newLat))];
+
+        const decay = Math.pow(0.92, dt / 16.67);
+        vel.vx *= decay;
+        vel.vy *= decay;
+
+        if (Math.hypot(vel.vx, vel.vy) < 0.035) {
+          vel.vx = 0;
+          vel.vy = 0;
+          setCenter([centerRef.current[0], centerRef.current[1]]);
+        } else {
+          keepAnimating = true;
+        }
+      }
+
+      // 3. Draw current frame
+      renderChartRef.current();
+
+      // 4. Continue loop only if anchor or map rotation are still settling
+      const canvas = canvasRef.current;
+      const dpr = getChartDpr();
+      const h = canvas ? canvas.height / dpr : 600;
+      const tgtOffY = vesselPlacementRef.current === 'forward'
+        ? h * 0.22
+        : (vesselPlacementRef.current === 'custom' ? customAnchorOffsetRef.current.y : 0);
+      const tgtOffX = vesselPlacementRef.current === 'custom' ? customAnchorOffsetRef.current.x : 0;
+      if (Math.abs(tgtOffX - screenAnchorOffsetRef.current.x) > 0.5 || Math.abs(tgtOffY - screenAnchorOffsetRef.current.y) > 0.5) {
+        keepAnimating = true;
+      }
+
+      let tgtRot = 0;
+      if (navigationSessionRef.current.isNavigating) {
+        if (mapOrientationRef.current === 'head-up') tgtRot = (-currentHeadingRef.current * Math.PI) / 180;
+        else if (mapOrientationRef.current === 'free') tgtRot = (customRotationDegRef.current * Math.PI) / 180;
+      }
+      let rotDiff = tgtRot - mapRotationRadRef.current;
+      while (rotDiff > Math.PI) rotDiff -= Math.PI * 2;
+      while (rotDiff < -Math.PI) rotDiff += Math.PI * 2;
+      if (Math.abs(rotDiff) > 0.002) {
+        keepAnimating = true;
+      }
+
+      if (keepAnimating && isActiveRef.current) {
+        rafIdRef.current = requestAnimationFrame(frameStep);
+      } else {
+        lastFrameTimeRef.current = 0;
+      }
+    });
+  }, []);
+
+  const animateZoomTo = useCallback((
+    targetZoom: number,
+    anchorScreenX?: number,
+    anchorScreenY?: number,
+    duration: number = 180
+  ) => {
+    const canvas = canvasRef.current;
+    const dpr = getChartDpr();
+    const w = canvas ? canvas.width / dpr : 800;
+    const h = canvas ? canvas.height / dpr : 600;
+    const ax = anchorScreenX ?? w / 2;
+    const ay = anchorScreenY ?? h / 2;
+    const geoAnchor = canvasToGeo(ax, ay, w, h);
+    const clampedTarget = Math.max(0.4, Math.min(2500000, targetZoom));
+
+    panVelocityRef.current = { vx: 0, vy: 0 };
+    zoomAnimRef.current = {
+      startTime: performance.now(),
+      duration,
+      startZoom: zoomRef.current,
+      targetZoom: clampedTarget,
+      anchorX: ax,
+      anchorY: ay,
+      anchorLon: geoAnchor.lon,
+      anchorLat: geoAnchor.lat,
+      followVessel: autoFollowVesselRef.current && anchorScreenX === undefined,
+    };
+    scheduleRender();
+  }, [canvasToGeo, scheduleRender]);
+
   const triggerTileRedraw = useCallback(() => {
     renderTriggerRef.current = (renderTriggerRef.current + 1) % 1000;
-  }, []);
+    scheduleRender();
+  }, [scheduleRender]);
 
   const [isRefreshingSeamarks, setIsRefreshingSeamarks] = useState<boolean>(false);
   const [seamarkSyncInfo, setSeamarkSyncInfo] = useState(() => getSeamarkSyncInfo());
@@ -715,7 +906,7 @@ function drawSmoothPolygon(
     setPreCacheSuccess(null);
 
     const canvas = canvasRef.current;
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = getChartDpr();
     const w = canvas ? canvas.width / dpr : 800;
     const h = canvas ? canvas.height / dpr : 600;
     const tl = canvasToGeo(0, 0, w, h);
@@ -866,7 +1057,7 @@ function drawSmoothPolygon(
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = getChartDpr();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const width = canvas.width / dpr;
@@ -913,7 +1104,7 @@ function drawSmoothPolygon(
       mapRotationRadRef.current = targetRotRad;
     }
 
-    animPhaseRef.current = (animPhaseRef.current + 0.04) % (Math.PI * 2);
+    animPhaseRef.current = (animPhaseRef.current + 0.16) % (Math.PI * 2);
     const animPhase = animPhaseRef.current;
 
     // =========================================================================
@@ -934,8 +1125,10 @@ function drawSmoothPolygon(
     ctx.rotate(mapRotationRadRef.current);
     ctx.translate(-focusX, -focusY);
 
-    // Draw live / persistent offline cached Slippy Map Tiles FIRST using current zoomRef
+    // Draw live / persistent offline cached Slippy Map Tiles FIRST using current zoomRef/centerRef
     const activeZoom = zoomRef.current;
+    const activeCenter = centerRef.current;
+    const isGestureActive = isDraggingRef.current || isPinchingRef.current || !!zoomAnimRef.current;
     const tileRenderResult = renderLiveMapTiles(
       ctx,
       mapMode === 'high_res' ? liveProvider : 'google_terrain',
@@ -945,7 +1138,8 @@ function drawSmoothPolygon(
       width,
       height,
       triggerTileRedraw,
-      showLiveSeamarks
+      showLiveSeamarks,
+      isGestureActive
     );
 
     // Only draw simplified offline vector landmass polygons when NO tiles (and no parent/child fallbacks)
@@ -1002,7 +1196,7 @@ function drawSmoothPolygon(
         ctx.stroke();
       });
 
-      WORLD_LANDMASSES.filter(l => l.name.includes('Ashuradeh') || l.name.includes('Ogurchinskiy') || l.name.includes('Snake Island')).forEach((island) => {
+      SPECIAL_ISLAND_LANDMASSES.forEach((island) => {
         if (island.points.length < 3) return;
         const screenPts = island.points.map(([lon, lat]) => geoToCanvas(lon, lat, width, height));
         drawSmoothPolygon(ctx, screenPts, 0.2);
@@ -1087,17 +1281,17 @@ function drawSmoothPolygon(
       };
 
       const step = 
-        zoom > 200000 ? 0.00005 :
-        zoom > 80000  ? 0.0001 :
-        zoom > 30000  ? 0.0005 :
-        zoom > 10000  ? 0.001 :
-        zoom > 3000   ? 0.002 :
-        zoom > 1000   ? 0.005 :
-        zoom > 400    ? 0.01 :
-        zoom > 150    ? 0.05 : 
-        zoom > 70     ? 0.1 : 
-        zoom > 30     ? 0.5 : 
-        zoom > 10     ? 1 : 5;
+        activeZoom > 200000 ? 0.00005 :
+        activeZoom > 80000  ? 0.0001 :
+        activeZoom > 30000  ? 0.0005 :
+        activeZoom > 10000  ? 0.001 :
+        activeZoom > 3000   ? 0.002 :
+        activeZoom > 1000   ? 0.005 :
+        activeZoom > 400    ? 0.01 :
+        activeZoom > 150    ? 0.05 : 
+        activeZoom > 70     ? 0.1 : 
+        activeZoom > 30     ? 0.5 : 
+        activeZoom > 10     ? 1 : 5;
 
       const startLon = Math.floor(bounds.minLon / step) * step;
       const maxLon = Math.ceil(bounds.maxLon / step) * step;
@@ -1108,7 +1302,7 @@ function drawSmoothPolygon(
 
       // Longitude lines
       for (let lon = startLon; lon <= maxLon; lon += step) {
-        const pt = geoToCanvas(lon, center[1], width, height);
+        const pt = geoToCanvas(lon, activeCenter[1], width, height);
         ctx.beginPath();
         ctx.moveTo(pt.x, 0);
         ctx.lineTo(pt.x, height);
@@ -1120,7 +1314,7 @@ function drawSmoothPolygon(
 
       // Latitude lines
       for (let lat = startLat; lat <= maxLat; lat += step) {
-        const pt = geoToCanvas(center[0], lat, width, height);
+        const pt = geoToCanvas(activeCenter[0], lat, width, height);
         ctx.beginPath();
         ctx.moveTo(0, pt.y);
         ctx.lineTo(width, pt.y);
@@ -1134,7 +1328,7 @@ function drawSmoothPolygon(
     // =========================================================================
     // 3. SUBMARINE PIPELINES, POWER CABLES & RESTRICTED AREAS
     // =========================================================================
-    if (showPipelines && zoom >= 12) {
+    if (showPipelines && activeZoom >= 12) {
       SUBMARINE_PIPELINES_AND_CABLES.forEach((pipe) => {
         if (pipe.points.length < 2) return;
 
@@ -1173,7 +1367,7 @@ function drawSmoothPolygon(
 
         ctx.setLineDash([]);
 
-        if (zoom >= 20 && pipe.points.length >= 2) {
+        if (activeZoom >= 20 && pipe.points.length >= 2) {
           const midIdx = Math.floor(pipe.points.length / 2);
           const midPt = geoToCanvas(pipe.points[midIdx][0], pipe.points[midIdx][1], width, height);
           ctx.font = 'bold 8.5px monospace';
@@ -1200,7 +1394,7 @@ function drawSmoothPolygon(
     // =========================================================================
     // 4. TRAFFIC SEPARATION SCHEMES (TSS Shipping Lanes)
     // =========================================================================
-    if (showShippingLanes && zoom >= 10) {
+    if (showShippingLanes && activeZoom >= 10) {
       SHIPPING_LANES_TSS.forEach((lane) => {
         if (lane.points.length < 2) return;
 
@@ -1234,7 +1428,7 @@ function drawSmoothPolygon(
         ctx.setLineDash([]);
 
         // Directional arrow on lane
-        if (lane.points.length >= 2 && zoom >= 18) {
+        if (lane.points.length >= 2 && activeZoom >= 18) {
           const midIdx = Math.floor(lane.points.length / 2);
           const p1 = geoToCanvas(lane.points[midIdx - 1][0], lane.points[midIdx - 1][1], width, height);
           const p2 = geoToCanvas(lane.points[midIdx][0], lane.points[midIdx][1], width, height);
@@ -1254,7 +1448,7 @@ function drawSmoothPolygon(
           ctx.closePath();
           ctx.fill();
 
-          if (zoom >= 25) {
+          if (activeZoom >= 25) {
             ctx.font = 'bold 9px sans-serif';
             ctx.textAlign = 'center';
             ctx.lineJoin = 'round';
@@ -1277,13 +1471,13 @@ function drawSmoothPolygon(
     // =========================================================================
     // 5. MARINE ANCHORAGES & HAZARDS
     // =========================================================================
-    if (showAnchorages && zoom >= 16) {
+    if (showAnchorages && activeZoom >= 16) {
       MARINE_ANCHORAGES.forEach((anc) => {
         const pt = geoToCanvas(anc.lon, anc.lat, width, height);
         if (pt.x < -40 || pt.x > width + 40 || pt.y < -40 || pt.y > height + 40) return;
 
         ctx.save();
-        const radiusPx = (anc.radiusNm / 60) * (zoom * 10);
+        const radiusPx = (anc.radiusNm / 60) * (activeZoom * 10);
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, Math.max(8, radiusPx), 0, Math.PI * 2);
         ctx.strokeStyle = isNightMode
@@ -1301,7 +1495,7 @@ function drawSmoothPolygon(
         ctx.textBaseline = 'middle';
         ctx.fillText('⚓', pt.x, pt.y);
 
-        if (zoom >= 24) {
+        if (activeZoom >= 24) {
           ctx.font = 'bold 9px sans-serif';
           ctx.lineJoin = 'round';
           ctx.lineWidth = 3;
@@ -1318,7 +1512,7 @@ function drawSmoothPolygon(
       });
     }
 
-    if (showHazards && zoom >= 18) {
+    if (showHazards && activeZoom >= 18) {
       MARINE_HAZARDS.forEach((haz) => {
         const pt = geoToCanvas(haz.lon, haz.lat, width, height);
         if (pt.x < -30 || pt.x > width + 30 || pt.y < -30 || pt.y > height + 30) return;
@@ -1340,7 +1534,7 @@ function drawSmoothPolygon(
     // =========================================================================
     // 6. TIDAL STREAM & OCEAN CURRENT VECTORS
     // =========================================================================
-    if (showTidalStreams && zoom >= 14) {
+    if (showTidalStreams && activeZoom >= 14) {
       TIDAL_STREAM_VECTORS.forEach((stream) => {
         const pt = geoToCanvas(stream.lon, stream.lat, width, height);
         if (pt.x < -40 || pt.x > width + 40 || pt.y < -40 || pt.y > height + 40) return;
@@ -1351,9 +1545,6 @@ function drawSmoothPolygon(
 
         ctx.translate(pt.x, pt.y);
         ctx.rotate(rad);
-
-        // Animated flow offset
-        const flowOffset = (animPhase * 8) % 12;
 
         ctx.beginPath();
         ctx.moveTo(-arrowLen / 2, 0);
@@ -1378,7 +1569,7 @@ function drawSmoothPolygon(
 
         ctx.restore();
 
-        if (zoom >= 22) {
+        if (activeZoom >= 22) {
           ctx.font = 'bold 8.5px monospace';
           ctx.textAlign = 'center';
           ctx.lineJoin = 'round';
@@ -1476,8 +1667,6 @@ function drawSmoothPolygon(
     // =========================================================================
     if (showSoundings && activeZoom >= 11) {
       const occupiedCells = new Set<string>();
-      // Prioritize shallow hazards/shoals first when decluttering overlapping labels
-      const orderedSoundings = [...NAUTICAL_SOUNDINGS].sort((a, b) => a.depthMeters - b.depthMeters);
 
       ctx.save();
       ctx.font = 'bold 10px monospace';
@@ -1485,7 +1674,7 @@ function drawSmoothPolygon(
       ctx.textBaseline = 'bottom';
       ctx.lineJoin = 'round';
 
-      orderedSoundings.forEach((snd) => {
+      SORTED_NAUTICAL_SOUNDINGS.forEach((snd) => {
         const pt = geoToCanvas(snd.lon, snd.lat, width, height);
         if (pt.x <= -20 || pt.x >= width + 20 || pt.y <= -20 || pt.y >= height + 20) return;
 
@@ -1553,7 +1742,7 @@ function drawSmoothPolygon(
     // =========================================================================
     // 8. OFFSHORE OIL & GAS PLATFORMS
     // =========================================================================
-    if (showOilPlatforms && zoom >= 12) {
+    if (showOilPlatforms && activeZoom >= 12) {
       MARINE_OIL_PLATFORMS.forEach((platform: MarineOilPlatform) => {
         const pt = geoToCanvas(platform.lon, platform.lat, width, height);
         if (pt.x < -50 || pt.x > width + 50 || pt.y < -50 || pt.y > height + 50) return;
@@ -1566,18 +1755,18 @@ function drawSmoothPolygon(
         ctx.lineWidth = 1.2;
         ctx.strokeRect(pt.x - 5, pt.y - 5, 10, 10);
 
-        // Platform Flare / Light Flashing Halo
-        const flareIntensity = (Math.sin(animPhase * 4) + 1) / 2;
-        const grad = ctx.createRadialGradient(pt.x, pt.y, 2, pt.x, pt.y, 14 + flareIntensity * 8);
-        grad.addColorStop(0, platform.type === 'flair' ? 'rgba(249, 115, 22, 0.9)' : 'rgba(251, 191, 36, 0.8)');
-        grad.addColorStop(1, 'rgba(245, 158, 11, 0)');
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 14 + flareIntensity * 8, 0, Math.PI * 2);
-        ctx.fillStyle = grad;
-        ctx.fill();
+        if (!isGestureActive) {
+          const flareIntensity = (Math.sin(animPhase * 4) + 1) / 2;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 11 + flareIntensity * 5, 0, Math.PI * 2);
+          ctx.fillStyle = platform.type === 'flair'
+            ? `rgba(249, 115, 22, ${0.22 + flareIntensity * 0.2})`
+            : `rgba(251, 191, 36, ${0.18 + flareIntensity * 0.16})`;
+          ctx.fill();
+        }
 
         // Platform Label Tag
-        if (zoom >= 18) {
+        if (activeZoom >= 18) {
           ctx.font = 'bold 9px sans-serif';
           const labelText = `🏗️ ${platform.name} [${platform.field}]`;
           ctx.fillStyle = isNightMode ? 'rgba(30, 10, 10, 0.92)' : 'rgba(15, 23, 42, 0.92)';
@@ -1599,7 +1788,7 @@ function drawSmoothPolygon(
     // =========================================================================
     // 9. NAVIGATION BUOYS (IALA System)
     // =========================================================================
-    if (showBuoys && zoom >= 14) {
+    if (showBuoys && activeZoom >= 14) {
       MARINE_BUOYS.forEach((buoy: MarineBuoy) => {
         const pt = geoToCanvas(buoy.lon, buoy.lat, width, height);
         if (pt.x < -40 || pt.x > width + 40 || pt.y < -40 || pt.y > height + 40) return;
@@ -1628,17 +1817,19 @@ function drawSmoothPolygon(
         ctx.lineWidth = 1;
         ctx.stroke();
 
-        // Pulsing Light Flash
-        const buoyFlash = (Math.sin(animPhase * 5) + 1) / 2;
-        const bGrad = ctx.createRadialGradient(pt.x, pt.y, 1, pt.x, pt.y, 10 + buoyFlash * 6);
-        bGrad.addColorStop(0, buoy.color === '#dc2626' ? 'rgba(239, 68, 68, 0.8)' : buoy.color === '#16a34a' ? 'rgba(34, 197, 94, 0.8)' : 'rgba(234, 179, 8, 0.8)');
-        bGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 10 + buoyFlash * 6, 0, Math.PI * 2);
-        ctx.fillStyle = bGrad;
-        ctx.fill();
+        if (!isGestureActive) {
+          const buoyFlash = (Math.sin(animPhase * 5) + 1) / 2;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 9 + buoyFlash * 4, 0, Math.PI * 2);
+          ctx.fillStyle = buoy.color === '#dc2626'
+            ? `rgba(239, 68, 68, ${0.18 + buoyFlash * 0.18})`
+            : buoy.color === '#16a34a'
+            ? `rgba(34, 197, 94, ${0.18 + buoyFlash * 0.18})`
+            : `rgba(234, 179, 8, ${0.18 + buoyFlash * 0.18})`;
+          ctx.fill();
+        }
 
-        if (zoom >= 22) {
+        if (activeZoom >= 22) {
           ctx.font = 'bold 8.5px monospace';
           const buoyText = `🔘 ${buoy.name} [${buoy.lightChar}]`;
           ctx.textAlign = 'left';
@@ -1661,7 +1852,7 @@ function drawSmoothPolygon(
     // =========================================================================
     // 10. MARINE LIGHTHOUSES (Rotating Light Beam)
     // =========================================================================
-    if (showLighthouses && zoom >= 12) {
+    if (showLighthouses && activeZoom >= 12) {
       MARINE_LIGHTHOUSES.forEach((lh: MarineLighthouse) => {
         const pt = geoToCanvas(lh.lon, lh.lat, width, height);
         if (pt.x < -50 || pt.x > width + 50 || pt.y < -50 || pt.y > height + 50) return;
@@ -1675,27 +1866,20 @@ function drawSmoothPolygon(
         ctx.lineWidth = 1.5;
         ctx.stroke();
 
-        const flashIntensity = (Math.sin(animPhase * (6 / lh.flashPeriodSec)) + 1) / 2;
-        const beamRadius = 12 + flashIntensity * 10;
-
-        const grad = ctx.createRadialGradient(pt.x, pt.y, 2, pt.x, pt.y, beamRadius);
-        if (lh.color === 'green') {
-          grad.addColorStop(0, `rgba(16, 185, 129, ${0.8 * flashIntensity})`);
-          grad.addColorStop(1, 'rgba(16, 185, 129, 0)');
-        } else if (lh.color === 'red') {
-          grad.addColorStop(0, `rgba(239, 68, 68, ${0.8 * flashIntensity})`);
-          grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
-        } else {
-          grad.addColorStop(0, `rgba(251, 191, 36, ${0.85 * flashIntensity})`);
-          grad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+        if (!isGestureActive) {
+          const flashIntensity = (Math.sin(animPhase * (6 / lh.flashPeriodSec)) + 1) / 2;
+          const beamRadius = 11 + flashIntensity * 8;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, beamRadius, 0, Math.PI * 2);
+          ctx.fillStyle = lh.color === 'green'
+            ? `rgba(16, 185, 129, ${0.15 + 0.25 * flashIntensity})`
+            : lh.color === 'red'
+            ? `rgba(239, 68, 68, ${0.15 + 0.25 * flashIntensity})`
+            : `rgba(251, 191, 36, ${0.15 + 0.28 * flashIntensity})`;
+          ctx.fill();
         }
 
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, beamRadius, 0, Math.PI * 2);
-        ctx.fillStyle = grad;
-        ctx.fill();
-
-        if (zoom >= 20) {
+        if (activeZoom >= 20) {
           ctx.font = 'bold 9px monospace';
           const labelText = `⚡ ${lh.name} [${lh.character}]`;
           ctx.fillStyle = isNightMode ? 'rgba(30, 10, 10, 0.85)' : 'rgba(15, 23, 42, 0.85)';
@@ -1719,7 +1903,7 @@ function drawSmoothPolygon(
     // =========================================================================
     if (showPlaceLabels) {
       MARINE_PLACE_LABELS.forEach((place: MarinePlaceLabel) => {
-        if (zoom < place.minZoom) return;
+        if (activeZoom < place.minZoom) return;
 
         const pt = geoToCanvas(place.lon, place.lat, width, height);
         if (pt.x < -140 || pt.x > width + 140 || pt.y < -50 || pt.y > height + 50) return;
@@ -2280,10 +2464,10 @@ function drawSmoothPolygon(
       if (showRangeRings) {
         const boatLatRad = (vesselLat * Math.PI) / 180;
         const cosBoatLat = Math.max(0.15, Math.cos(boatLatRad));
-        const nmPixels = (zoom * 10) / (60 * cosBoatLat);
+        const nmPixels = (activeZoom * 10) / (60 * cosBoatLat);
         const mPixels = nmPixels / 1852;
 
-        if (zoom > 1000) {
+        if (activeZoom > 1000) {
           // Harbor Docking & Close-Quarters Navigation: Rings in Meters (25m, 50m, 100m, 250m)
           [25, 50, 100, 250].forEach((ringM) => {
             const radius = mPixels * ringM;
@@ -2309,9 +2493,9 @@ function drawSmoothPolygon(
               ctx.fillText(`${ringM}m`, boatPt.x + radius + 2, boatPt.y - 2);
             }
           });
-        } else if (zoom > 15) {
+        } else if (activeZoom > 15) {
           // Open Sea / Coastal Navigation: Nautical Miles
-          const ringDistances = zoom > 200 ? [0.25, 0.5, 1] : [1, 2, 5];
+          const ringDistances = activeZoom > 200 ? [0.25, 0.5, 1] : [1, 2, 5];
           ringDistances.forEach((ringNm) => {
             const radius = nmPixels * ringNm;
             if (radius > 12 && radius < Math.max(width, height) * 1.8) {
@@ -2421,12 +2605,12 @@ function drawSmoothPolygon(
     {
       const barX = 20;
       const barY = height - 26;
-      const latRad = (center[1] * Math.PI) / 180;
+      const latRad = (activeCenter[1] * Math.PI) / 180;
       const cosLat = Math.max(0.15, Math.cos(latRad));
       
       // Calculate Nautical Miles per pixel at current center latitude
-      // 1 degree lat = 60 NM; worldPixels = zoom * 3600
-      const nmPerPixel = (360 * cosLat * 60) / (zoom * 3600);
+      // 1 degree lat = 60 NM; worldPixels = activeZoom * 3600
+      const nmPerPixel = (360 * cosLat * 60) / (activeZoom * 3600);
 
       // Target bar display width around 100 pixels
       const rawNm = nmPerPixel * 100;
@@ -2493,8 +2677,6 @@ function drawSmoothPolygon(
     }
 
   }, [
-    center, 
-    zoom, 
     vesselLon, 
     vesselLat, 
     gps, 
@@ -2520,27 +2702,43 @@ function drawSmoothPolygon(
     showPipelines,
     showTidalStreams,
     showRangeRings, 
+    showUserTags,
+    userTags,
     geoToCanvas, 
     canvasToGeo,
     triggerTileRedraw
   ]);
 
-  // Request Animation Loop (only runs while Chart tab is visible)
+  renderChartRef.current = renderChart;
+
+  // On-demand redraw when chart inputs or active visibility change (0% idle CPU!)
   useEffect(() => {
-    if (!isActive) return;
-    let animationFrameId: number;
-
-    const loop = () => {
-      renderChart();
-      animationFrameId = requestAnimationFrame(loop);
-    };
-
-    loop();
-
+    if (!isActive) {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      return;
+    }
+    scheduleRender();
     return () => {
-      cancelAnimationFrame(animationFrameId);
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
     };
-  }, [renderChart, isActive]);
+  }, [renderChart, isActive, scheduleRender]);
+
+  // Low-rate beacon/route pulse ONLY during active navigation (paused while user drags/pinches)
+  useEffect(() => {
+    if (!isActive || !navigationSession.isNavigating) return;
+    const pulseTimer = setInterval(() => {
+      if (!isDraggingRef.current && !isPinchingRef.current && !zoomAnimRef.current) {
+        scheduleRender();
+      }
+    }, 240);
+    return () => clearInterval(pulseTimer);
+  }, [isActive, navigationSession.isNavigating, scheduleRender]);
 
   // Resize canvas when container size changes or chart tab becomes active
   useEffect(() => {
@@ -2550,7 +2748,7 @@ function drawSmoothPolygon(
       const container = containerRef.current;
       if (!canvas) return;
 
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = getChartDpr();
       let displayW = 0;
       let displayH = 0;
 
@@ -2573,6 +2771,7 @@ function drawSmoothPolygon(
         canvas.width = targetW;
         canvas.height = targetH;
       }
+      scheduleRender();
     };
 
     handleResize();
@@ -2595,32 +2794,32 @@ function drawSmoothPolygon(
       resizeObserver.disconnect();
       window.removeEventListener('resize', handleResize);
     };
-  }, [isFullscreen, isActive]);
+  }, [isFullscreen, isActive, scheduleRender]);
 
-  // Mouse Pan / Zoom Handlers
+  // Mouse Pan / Zoom Handlers (zero React re-renders during active drag/wheel!)
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    setIsDragging(true);
+    zoomAnimRef.current = null;
+    panVelocityRef.current = { vx: 0, vy: 0 };
     isDraggingRef.current = true;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
     touchStartPosRef.current = { x: e.clientX, y: e.clientY };
-    setDragStart({ x: e.clientX, y: e.clientY });
+    lastMoveSampleTimeRef.current = performance.now();
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-
-    const coords = canvasToGeo(x, y, rect.width, rect.height);
-    setCursorCoords(coords);
-
     if (!isDraggingRef.current) return;
 
+    const now = performance.now();
+    const dt = Math.max(4, now - lastMoveSampleTimeRef.current);
     const dx = e.clientX - dragStartRef.current.x;
     const dy = e.clientY - dragStartRef.current.y;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
+    lastMoveSampleTimeRef.current = now;
+
+    if (dt < 80) {
+      panVelocityRef.current.vx = panVelocityRef.current.vx * 0.65 + (dx / dt) * 0.35;
+      panVelocityRef.current.vy = panVelocityRef.current.vy * 0.65 + (dy / dt) * 0.35;
+    }
 
     // Pan geographically across the world, respecting map rotation
     const rot = mapRotationRadRef.current;
@@ -2645,13 +2844,27 @@ function drawSmoothPolygon(
       autoFollowVesselRef.current = false;
       setAutoFollowVessel(false);
     }
+    scheduleRender();
   };
 
-  const handleMouseUp = () => {
+  const handleMouseUp = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (isDraggingRef.current) {
       isDraggingRef.current = false;
-      setIsDragging(false);
-      setCenter([centerRef.current[0], centerRef.current[1]]);
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const rect = canvas.getBoundingClientRect();
+        setCursorCoords(canvasToGeo(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height));
+      }
+      if (performance.now() - lastMoveSampleTimeRef.current > 70) {
+        panVelocityRef.current = { vx: 0, vy: 0 };
+      }
+      if (Math.hypot(panVelocityRef.current.vx, panVelocityRef.current.vy) > 0.12) {
+        scheduleRender();
+      } else {
+        panVelocityRef.current = { vx: 0, vy: 0 };
+        setCenter([centerRef.current[0], centerRef.current[1]]);
+        scheduleRender();
+      }
     }
   };
 
@@ -2659,8 +2872,11 @@ function drawSmoothPolygon(
     e.preventDefault();
     const canvas = canvasRef.current;
     if (!canvas) return;
+    zoomAnimRef.current = null;
+    panVelocityRef.current = { vx: 0, vy: 0 };
+
     const rect = canvas.getBoundingClientRect();
-    const zoomFactor = e.deltaY < 0 ? 1.35 : 0.74;
+    const zoomFactor = e.deltaY < 0 ? 1.25 : 0.8;
     const newZoom = Math.max(0.4, Math.min(2500000, zoomRef.current * zoomFactor));
 
     const cursorX = e.clientX - rect.left;
@@ -2671,8 +2887,16 @@ function drawSmoothPolygon(
     const targetPx = lonToMercatorX(geoBefore.lon) * worldPixels;
     const targetPy = latToMercatorY(geoBefore.lat) * worldPixels;
 
-    const newCx = targetPx - (cursorX - rect.width / 2);
-    const newCy = targetPy - (cursorY - rect.height / 2);
+    const focusX = rect.width / 2 + screenAnchorOffsetRef.current.x;
+    const focusY = rect.height / 2 + screenAnchorOffsetRef.current.y;
+    const dxS = cursorX - focusX;
+    const dyS = cursorY - focusY;
+    const rot = mapRotationRadRef.current;
+    const unrotDx = rot !== 0 ? dxS * Math.cos(rot) + dyS * Math.sin(rot) : dxS;
+    const unrotDy = rot !== 0 ? -dxS * Math.sin(rot) + dyS * Math.cos(rot) : dyS;
+
+    const newCx = targetPx - unrotDx;
+    const newCy = targetPy - unrotDy;
 
     let newCenterLon = mercatorXToLon(newCx / worldPixels);
     newCenterLon = ((newCenterLon + 180) % 360 + 360) % 360 - 180;
@@ -2680,13 +2904,19 @@ function drawSmoothPolygon(
 
     zoomRef.current = newZoom;
     centerRef.current = [newCenterLon, Math.max(-85, Math.min(85, newCenterLat))];
-    setZoom(newZoom);
-    setCenter([newCenterLon, Math.max(-85, Math.min(85, newCenterLat))]);
 
     if (autoFollowVesselRef.current) {
       autoFollowVesselRef.current = false;
       setAutoFollowVessel(false);
     }
+
+    scheduleRender();
+    if (wheelSyncTimerRef.current) clearTimeout(wheelSyncTimerRef.current);
+    wheelSyncTimerRef.current = setTimeout(() => {
+      setZoom(zoomRef.current);
+      setCenter([centerRef.current[0], centerRef.current[1]]);
+      scheduleRender();
+    }, 140);
   };
 
   // Comprehensive hit-testing for User Custom Flags (covers pin base, flagpole, triangular pennant, and badge label)
@@ -2713,36 +2943,39 @@ function drawSmoothPolygon(
     return false;
   }, [geoToCanvas]);
 
-  // Native Touch & Gesture handling on Canvas: Ultra-fluid 360-degree panning when Fullscreen;
-  // when NOT fullscreen, allow native vertical page touch-scroll so user can scroll easily past the chart.
+  // Native Touch & Gesture handling on Canvas: Ultra-fluid 60fps panning, inertia & midpoint pinch-to-zoom;
+  // when NOT fullscreen, allow native vertical page touch-scroll on 1-finger while supporting 2-finger pinch!
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !isFullscreen) return;
+    if (!canvas) return;
 
     const handleNativeTouchStart = (e: TouchEvent) => {
+      if (!isFullscreen && e.touches.length < 2) return;
       if (e.cancelable) e.preventDefault();
 
+      zoomAnimRef.current = null;
+      panVelocityRef.current = { vx: 0, vy: 0 };
+
       if (e.touches.length === 1) {
-        // Prevent accidental single-finger drag right after pinch-to-zoom release
-        if (Date.now() - pinchEndTimeRef.current < 350) {
+        if (Date.now() - pinchEndTimeRef.current < 120) {
           return;
         }
         const t = e.touches[0];
         dragStartRef.current = { x: t.clientX, y: t.clientY };
         touchStartPosRef.current = { x: t.clientX, y: t.clientY };
         touchStartTimeRef.current = Date.now();
+        lastMoveSampleTimeRef.current = performance.now();
         isDraggingRef.current = true;
-        setIsDragging(true);
-
-        // Calculate cursor coordinates on touch
-        const rect = canvas.getBoundingClientRect();
-        const coords = canvasToGeo(t.clientX - rect.left, t.clientY - rect.top, rect.width, rect.height);
-        setCursorCoords(coords);
       } else if (e.touches.length >= 2) {
         const dist = Math.hypot(
           e.touches[0].clientX - e.touches[1].clientX,
           e.touches[0].clientY - e.touches[1].clientY
         );
+        const rect = canvas.getBoundingClientRect();
+        lastPinchMidRef.current = {
+          x: (e.touches[0].clientX + e.touches[1].clientX) / 2 - rect.left,
+          y: (e.touches[0].clientY + e.touches[1].clientY) / 2 - rect.top,
+        };
         touchDistanceRef.current = dist;
         // Two-finger twist rotation is ONLY enabled during active navigation!
         if (navigationSessionRef.current.isNavigating) {
@@ -2755,32 +2988,56 @@ function drawSmoothPolygon(
         }
         isPinchingRef.current = true;
         isDraggingRef.current = false;
-        setIsDragging(false);
       }
     };
 
     const handleNativeTouchMove = (e: TouchEvent) => {
+      if (!isFullscreen && !isPinchingRef.current && e.touches.length < 2) return;
       if (e.cancelable) e.preventDefault();
 
-      // 1. Two-finger pinch to zoom & twist to rotate
+      // 1. Two-finger midpoint pinch-to-zoom + simultaneous pan & twist
       if (e.touches.length >= 2 && touchDistanceRef.current !== null) {
         isPinchingRef.current = true;
         isDraggingRef.current = false;
+        const rect = canvas.getBoundingClientRect();
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2 - rect.left;
+        const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2 - rect.top;
+        const prevMidX = lastPinchMidRef.current ? lastPinchMidRef.current.x : midX;
+        const prevMidY = lastPinchMidRef.current ? lastPinchMidRef.current.y : midY;
+
         const newDist = Math.hypot(
           e.touches[0].clientX - e.touches[1].clientX,
           e.touches[0].clientY - e.touches[1].clientY
         );
         if (touchDistanceRef.current > 0) {
+          const geoUnderFingers = canvasToGeo(prevMidX, prevMidY, rect.width, rect.height);
           const factor = newDist / touchDistanceRef.current;
           const newZoom = Math.max(0.4, Math.min(2500000, zoomRef.current * factor));
           zoomRef.current = newZoom;
-          setZoom(newZoom);
+
           if (autoFollowVesselRef.current) {
             centerRef.current = [vesselLonRef.current, vesselLatRef.current];
-            setCenter([vesselLonRef.current, vesselLatRef.current]);
+          } else {
+            const worldPixels = newZoom * 3600;
+            const targetPx = lonToMercatorX(geoUnderFingers.lon) * worldPixels;
+            const targetPy = latToMercatorY(geoUnderFingers.lat) * worldPixels;
+            const focusX = rect.width / 2 + screenAnchorOffsetRef.current.x;
+            const focusY = rect.height / 2 + screenAnchorOffsetRef.current.y;
+            const dxS = midX - focusX;
+            const dyS = midY - focusY;
+            const rot = mapRotationRadRef.current;
+            const unrotDx = rot !== 0 ? dxS * Math.cos(rot) + dyS * Math.sin(rot) : dxS;
+            const unrotDy = rot !== 0 ? -dxS * Math.sin(rot) + dyS * Math.cos(rot) : dyS;
+            const newCx = targetPx - unrotDx;
+            const newCy = targetPy - unrotDy;
+            let newCenterLon = mercatorXToLon(newCx / worldPixels);
+            newCenterLon = ((newCenterLon + 180) % 360 + 360) % 360 - 180;
+            const newCenterLat = mercatorYToLat(newCy / worldPixels);
+            centerRef.current = [newCenterLon, Math.max(-85, Math.min(85, newCenterLat))];
           }
         }
         touchDistanceRef.current = newDist;
+        lastPinchMidRef.current = { x: midX, y: midY };
 
         // Two-finger twist to rotate map (ONLY active when navigation is active!)
         if (navigationSessionRef.current.isNavigating) {
@@ -2793,31 +3050,38 @@ function drawSmoothPolygon(
             while (deltaAngle > Math.PI) deltaAngle -= Math.PI * 2;
             while (deltaAngle < -Math.PI) deltaAngle += Math.PI * 2;
             if (Math.abs(deltaAngle) > 0.035) {
-              setMapOrientation('free');
               mapOrientationRef.current = 'free';
               const newDeg = (customRotationDegRef.current + (deltaAngle * 180) / Math.PI + 360) % 360;
               customRotationDegRef.current = newDeg;
-              setCustomRotationDeg(newDeg);
               touchAngleRef.current = newAngle;
             }
           } else {
             touchAngleRef.current = newAngle;
           }
         }
+        scheduleRender();
         return;
       }
 
-      // Ignore single-finger touch moves if user was just pinching
-      if (isPinchingRef.current || Date.now() - pinchEndTimeRef.current < 350) {
+      // Ignore single-finger touch moves briefly after pinching
+      if (isPinchingRef.current || Date.now() - pinchEndTimeRef.current < 120) {
         return;
       }
 
-      // 2. Single-finger deliberate pan across the world
+      // 2. Single-finger 60fps pan across the world (zero React re-renders!)
       if (e.touches.length === 1 && isDraggingRef.current) {
         const t = e.touches[0];
+        const now = performance.now();
+        const dt = Math.max(4, now - lastMoveSampleTimeRef.current);
         const dx = t.clientX - dragStartRef.current.x;
         const dy = t.clientY - dragStartRef.current.y;
         dragStartRef.current = { x: t.clientX, y: t.clientY };
+        lastMoveSampleTimeRef.current = now;
+
+        if (dt < 80) {
+          panVelocityRef.current.vx = panVelocityRef.current.vx * 0.6 + (dx / dt) * 0.4;
+          panVelocityRef.current.vy = panVelocityRef.current.vy * 0.6 + (dy / dt) * 0.4;
+        }
 
         // Pan geographically across the world, respecting map rotation
         const rot = mapRotationRadRef.current;
@@ -2843,40 +3107,45 @@ function drawSmoothPolygon(
           setAutoFollowVessel(false);
         }
 
-        const rect = canvas.getBoundingClientRect();
-        const coords = canvasToGeo(t.clientX - rect.left, t.clientY - rect.top, rect.width, rect.height);
-        setCursorCoords(coords);
+        scheduleRender();
       }
     };
 
     const handleNativeTouchEnd = (e: TouchEvent) => {
+      if (!isFullscreen && !isPinchingRef.current && !isDraggingRef.current) return;
       if (e.cancelable) e.preventDefault();
-
-      if (isDraggingRef.current) {
-        isDraggingRef.current = false;
-        setIsDragging(false);
-        setCenter([centerRef.current[0], centerRef.current[1]]);
-        setZoom(zoomRef.current);
-      }
 
       // Check if all touches released
       if (e.touches.length === 0) {
         touchAngleRef.current = null;
-        if (isPinchingRef.current) {
+        lastPinchMidRef.current = null;
+        const wasPinching = isPinchingRef.current;
+        if (wasPinching) {
           isPinchingRef.current = false;
           pinchEndTimeRef.current = Date.now();
+          panVelocityRef.current = { vx: 0, vy: 0 };
+          if (mapOrientationRef.current !== mapOrientation) {
+            setMapOrientation(mapOrientationRef.current);
+          }
+          if (customRotationDegRef.current !== customRotationDeg) {
+            setCustomRotationDeg(customRotationDegRef.current);
+          }
+          setZoom(zoomRef.current);
+          setCenter([centerRef.current[0], centerRef.current[1]]);
+          scheduleRender();
         }
         touchDistanceRef.current = null;
-        isDraggingRef.current = false;
-        setIsDragging(false);
 
-        // Check if this was a fast tap (under 350ms, moved < 15px) and NOT a pinch release
+        // Check if this was a fast tap (under 320ms, moved < 14px) and NOT a pinch release
         const timeDiff = Date.now() - touchStartTimeRef.current;
         const lastPos = dragStartRef.current;
         const startPos = touchStartPosRef.current;
         const distMoved = Math.hypot(lastPos.x - startPos.x, lastPos.y - startPos.y);
+        let didTapAction = false;
 
-        if (timeDiff < 350 && distMoved < 15 && Date.now() - pinchEndTimeRef.current > 350) {
+        if (!wasPinching && timeDiff < 320 && distMoved < 14 && Date.now() - pinchEndTimeRef.current > 180) {
+          didTapAction = true;
+          panVelocityRef.current = { vx: 0, vy: 0 };
           const rect = canvas.getBoundingClientRect();
           const clickX = startPos.x - rect.left;
           const clickY = startPos.y - rect.top;
@@ -2884,7 +3153,7 @@ function drawSmoothPolygon(
           const lastTap = lastTapRef.current;
           const isDoubleTap = !!(
             lastTap && 
-            (now - lastTap.time < 450) && 
+            (now - lastTap.time < 420) && 
             Math.hypot(clickX - lastTap.x, clickY - lastTap.y) < 40
           );
 
@@ -2955,26 +3224,12 @@ function drawSmoothPolygon(
 
             if (!handledWaypoint) {
               if (isDoubleTap) {
-                const newZoom = Math.min(2500000, zoomRef.current * 2.0);
-                zoomRef.current = newZoom;
-                setZoom(newZoom);
-
-                if (autoFollowVesselRef.current) {
-                  centerRef.current = [vesselLonRef.current, vesselLatRef.current];
-                  setCenter([vesselLonRef.current, vesselLatRef.current]);
-                } else {
-                  const geoBefore = canvasToGeo(clickX, clickY, rect.width, rect.height);
-                  const worldPixels = newZoom * 3600;
-                  const targetPx = lonToMercatorX(geoBefore.lon) * worldPixels;
-                  const targetPy = latToMercatorY(geoBefore.lat) * worldPixels;
-                  const newCx = targetPx - (clickX - rect.width / 2);
-                  const newCy = targetPy - (clickY - rect.height / 2);
-                  const newCenterLon = mercatorXToLon(newCx / worldPixels);
-                  const newCenterLat = mercatorYToLat(newCy / worldPixels);
-
-                  centerRef.current = [newCenterLon, Math.max(-80, Math.min(80, newCenterLat))];
-                  setCenter(centerRef.current);
-                }
+                animateZoomTo(
+                  zoomRef.current * 2.0,
+                  autoFollowVesselRef.current ? undefined : clickX,
+                  autoFollowVesselRef.current ? undefined : clickY,
+                  190
+                );
                 lastTapRef.current = null;
               } else {
                 lastTapRef.current = { time: now, x: clickX, y: clickY };
@@ -2983,22 +3238,36 @@ function drawSmoothPolygon(
           }
         }
 
-        isDraggingRef.current = false;
-        setIsDragging(false);
-        touchDistanceRef.current = null;
+        if (isDraggingRef.current) {
+          isDraggingRef.current = false;
+          if (performance.now() - lastMoveSampleTimeRef.current > 70) {
+            panVelocityRef.current = { vx: 0, vy: 0 };
+          }
+          if (!didTapAction && Math.hypot(panVelocityRef.current.vx, panVelocityRef.current.vy) > 0.14) {
+            scheduleRender();
+          } else {
+            panVelocityRef.current = { vx: 0, vy: 0 };
+            setCenter([centerRef.current[0], centerRef.current[1]]);
+            setZoom(zoomRef.current);
+            scheduleRender();
+          }
+        }
       } else if (e.touches.length === 1) {
         // One finger remains after lifting second finger from pinch
+        lastPinchMidRef.current = null;
         if (isPinchingRef.current) {
           isPinchingRef.current = false;
           pinchEndTimeRef.current = Date.now();
           isDraggingRef.current = false;
-          setIsDragging(false);
-        } else if (Date.now() - pinchEndTimeRef.current > 350) {
+          setZoom(zoomRef.current);
+          setCenter([centerRef.current[0], centerRef.current[1]]);
+          scheduleRender();
+        } else if (Date.now() - pinchEndTimeRef.current > 120) {
           const t = e.touches[0];
           dragStartRef.current = { x: t.clientX, y: t.clientY };
           touchStartPosRef.current = { x: t.clientX, y: t.clientY };
+          lastMoveSampleTimeRef.current = performance.now();
           isDraggingRef.current = true;
-          setIsDragging(true);
         }
         touchDistanceRef.current = null;
       }
@@ -3015,7 +3284,7 @@ function drawSmoothPolygon(
       canvas.removeEventListener('touchend', handleNativeTouchEnd);
       canvas.removeEventListener('touchcancel', handleNativeTouchEnd);
     };
-  }, [canvasToGeo, geoToCanvas, isAddWaypointMode, isAddFlagMode, onMapClickAddWaypoint, activeRoute, onSelectWaypoint, isFullscreen, showUserTags, userTags, handleNavigateToUserTag, dropFlagAtGeo]);
+  }, [canvasToGeo, geoToCanvas, isAddWaypointMode, isAddFlagMode, onMapClickAddWaypoint, activeRoute, onSelectWaypoint, isFullscreen, showUserTags, userTags, handleNavigateToUserTag, dropFlagAtGeo, isClickOnUserTag, scheduleRender, animateZoomTo, mapOrientation, customRotationDeg]);
 
   // Canvas Single Click (Single-click on flag navigates after debounce; single-click on waypoint selects it)
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -3109,28 +3378,13 @@ function drawSmoothPolygon(
       const { lat, lon } = canvasToGeo(x, y, rect.width, rect.height);
       onMapClickAddWaypoint(lat, lon);
     } else if (!isAddWaypointMode) {
-      // Fluid double-click zoom (NEVER adds a waypoint!)
-      const newZoom = Math.min(2500000, zoomRef.current * 2.0);
-      if (autoFollowVesselRef.current) {
-        zoomRef.current = newZoom;
-        centerRef.current = [vesselLonRef.current, vesselLatRef.current];
-        setZoom(newZoom);
-        setCenter([vesselLonRef.current, vesselLatRef.current]);
-      } else {
-        const geoBefore = canvasToGeo(x, y, rect.width, rect.height);
-        const worldPixels = newZoom * 3600;
-        const targetPx = lonToMercatorX(geoBefore.lon) * worldPixels;
-        const targetPy = latToMercatorY(geoBefore.lat) * worldPixels;
-        const newCx = targetPx - (x - rect.width / 2);
-        const newCy = targetPy - (y - rect.height / 2);
-        const newCenterLon = mercatorXToLon(newCx / worldPixels);
-        const newCenterLat = mercatorYToLat(newCy / worldPixels);
-
-        zoomRef.current = newZoom;
-        centerRef.current = [newCenterLon, Math.max(-80, Math.min(80, newCenterLat))];
-        setZoom(newZoom);
-        setCenter(centerRef.current);
-      }
+      // Fluid animated double-click zoom (NEVER adds a waypoint!)
+      animateZoomTo(
+        zoomRef.current * 2.0,
+        autoFollowVesselRef.current ? undefined : x,
+        autoFollowVesselRef.current ? undefined : y,
+        190
+      );
     }
   };
 
@@ -3139,6 +3393,9 @@ function drawSmoothPolygon(
     const container = containerRef.current;
     const width = container ? container.getBoundingClientRect().width : window.innerWidth;
     const height = container ? container.getBoundingClientRect().height : window.innerHeight;
+
+    zoomAnimRef.current = null;
+    panVelocityRef.current = { vx: 0, vy: 0 };
 
     let points: [number, number][] = [];
     if (activeRoute && activeRoute.waypoints.length > 0) {
@@ -3155,6 +3412,7 @@ function drawSmoothPolygon(
       zoomRef.current = 45;
       setCenter(nextCenter);
       setZoom(45);
+      scheduleRender();
       return;
     }
 
@@ -3164,6 +3422,7 @@ function drawSmoothPolygon(
       zoomRef.current = 55;
       setCenter(nextCenter);
       setZoom(55);
+      scheduleRender();
       return;
     }
 
@@ -3191,9 +3450,12 @@ function drawSmoothPolygon(
 
     zoomRef.current = calculatedZoom;
     setZoom(calculatedZoom);
-  }, [activeRoute, vesselLat, vesselLon]);
+    scheduleRender();
+  }, [activeRoute, vesselLat, vesselLon, scheduleRender]);
 
   const centerOnVessel = () => {
+    zoomAnimRef.current = null;
+    panVelocityRef.current = { vx: 0, vy: 0 };
     setAutoFollowVessel(true);
     autoFollowVesselRef.current = true;
     setVesselPlacement('center');
@@ -3207,6 +3469,7 @@ function drawSmoothPolygon(
       setZoom(45);
       zoomRef.current = 45;
     }
+    scheduleRender();
   };
 
   const centerOnRoute = () => {
@@ -3216,12 +3479,15 @@ function drawSmoothPolygon(
 
   const centerOnCourse = () => {
     if (!targetWaypoint) return;
+    zoomAnimRef.current = null;
+    panVelocityRef.current = { vx: 0, vy: 0 };
     const midLon = (vesselLon + targetWaypoint.longitude) / 2;
     const midLat = (vesselLat + targetWaypoint.latitude) / 2;
     centerRef.current = [midLon, midLat];
     setCenter([midLon, midLat]);
     setAutoFollowVessel(false);
     autoFollowVesselRef.current = false;
+    scheduleRender();
   };
 
   const toggleOrientationMode = () => {
@@ -3234,6 +3500,7 @@ function drawSmoothPolygon(
       setCustomRotationDeg(0);
       customRotationDegRef.current = 0;
     }
+    scheduleRender();
   };
 
   // Live Navigation Values for Fullscreen HUD & Bottom Telemetry Bar
@@ -3951,9 +4218,7 @@ function drawSmoothPolygon(
         <button
           type="button"
           onClick={() => {
-            const next = Math.min(2500000, zoomRef.current * 1.5);
-            zoomRef.current = next;
-            setZoom(next);
+            animateZoomTo(zoomRef.current * 1.65, undefined, undefined, 160);
           }}
           className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl border backdrop-blur-md transition-all shadow-lg flex items-center justify-center ${
             isNightMode 
@@ -3969,9 +4234,7 @@ function drawSmoothPolygon(
         <button
           type="button"
           onClick={() => {
-            const next = Math.max(0.4, zoomRef.current * 0.67);
-            zoomRef.current = next;
-            setZoom(next);
+            animateZoomTo(zoomRef.current * 0.6, undefined, undefined, 160);
           }}
           className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl border backdrop-blur-md transition-all shadow-lg flex items-center justify-center ${
             isNightMode 

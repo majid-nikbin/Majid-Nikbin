@@ -101,7 +101,7 @@ const FAILED_TILE_COOLDOWN = new Map<string, number>();
 const EMPTY_SEAMARK_TILES = new Set<string>();
 const SEAMARK_REVALIDATED_SESSION = new Set<string>();
 const MAX_MEMORY_CACHE = 420;
-const MAX_BASE_CACHE = 160;
+const MAX_BASE_CACHE = 280;
 const TILE_RETRY_COOLDOWN_MS = 12000;
 
 // Set of URLs known to be in persistent cache
@@ -189,7 +189,12 @@ function isBaseZoomKey(key: string): boolean {
   const secondColon = key.indexOf(':', firstColon + 1);
   if (secondColon === -1) return false;
   const z = Number(key.slice(firstColon + 1, secondColon));
-  return Number.isFinite(z) && z >= 0 && z <= 5 && !key.startsWith('seamark:');
+  if (!Number.isFinite(z) || z < 0) return false;
+  // Pin z <= 5 world/regional base tiles AND z <= 12 seamark pipeline/buoy master tiles
+  if (key.startsWith('seamark:')) {
+    return z >= 8 && z <= 12;
+  }
+  return z <= 5;
 }
 
 function storeMemoryTile(key: string, img: HTMLImageElement, blobUrl?: string) {
@@ -373,6 +378,7 @@ function decodeBlobIntoMemory(
       return;
     }
     const img = new Image();
+    img.decoding = 'async';
     img.onload = () => {
       if (img.naturalWidth > 0) {
         storeMemoryTile(key, img, objUrl);
@@ -401,6 +407,7 @@ function loadDirectImageNoCors(
 ): Promise<boolean> {
   return new Promise((resolve) => {
     const img = new Image();
+    img.decoding = 'async';
     let settled = false;
     const timeout = setTimeout(() => {
       if (settled) return;
@@ -739,7 +746,8 @@ function drawSeamarkTileWithOverzoom(
   tileHeight: number,
   onTileLoaded: () => void,
   isWrappedLon: boolean = false,
-  expectedTileW: number = tileWidth
+  expectedTileW: number = tileWidth,
+  isInteracting: boolean = false
 ) {
   const maxSeamarkZ = 18;
   const targetZ = Math.min(maxSeamarkZ, z);
@@ -770,7 +778,8 @@ function drawSeamarkTileWithOverzoom(
     return;
   }
 
-  // Fallback to nearest non-empty parent seamark tile (z-1 down to z=8)
+  // Fallback to nearest non-empty parent seamark tile already in RAM (z-1 down to z=8)
+  let drewParent = false;
   for (let pz = targetZ - 1; pz >= 8; pz--) {
     const shift = z - pz;
     const px = tx >> shift;
@@ -783,28 +792,49 @@ function drawSeamarkTileWithOverzoom(
       const natH = parentImg.naturalHeight || 256;
       const subW = natW / divisor;
       const subH = natH / divisor;
-      if (subW >= 0.5 && subH >= 0.5) {
+      if (subW >= 0.25 && subH >= 0.25) {
         const mask = divisor - 1;
         const sx = (tx & mask) * subW;
         const sy = (ty & mask) * subH;
-        ctx.drawImage(parentImg, sx, sy, subW, subH, drawX, drawY, tileWidth, tileHeight);
-        return;
+        if (shift >= 5) {
+          ctx.save();
+          ctx.globalAlpha = 0.72;
+          ctx.drawImage(parentImg, sx, sy, subW, subH, drawX, drawY, tileWidth, tileHeight);
+          ctx.restore();
+        } else {
+          ctx.drawImage(parentImg, sx, sy, subW, subH, drawX, drawY, tileWidth, tileHeight);
+        }
+        drewParent = true;
+        break;
       }
     }
   }
 
-  // If high-zoom seamark tile (z >= 15) is missing or blank, proactively load z=14 (and z=12) parent
-  // so offshore pipelines & platforms always show even when opening directly at high zoom
-  if (targetZ >= 15) {
-    for (const fallbackZ of [14, 12]) {
-      const fShift = z - fallbackZ;
+  // Proactively walk downward through all zoom levels (14 -> 9) whenever targetZ is empty/missing
+  // so offshore pipelines & symbols drawn only at z=9/10/11/12/14 NEVER disappear on zoom!
+  if (!isInteracting && targetZ > 9) {
+    const startProbeZ = Math.min(targetZ - 1, 14);
+    for (let pz = startProbeZ; pz >= 9; pz--) {
+      const fShift = z - pz;
       const fx = tx >> fShift;
       const fy = ty >> fShift;
-      const fKey = `seamark:${fallbackZ}:${fx}:${fy}`;
-      const fUrl = getOpenSeaMapTileUrl(fallbackZ, fx, fy);
-      if (!hasMemoryTile(fKey) && !EMPTY_SEAMARK_TILES.has(fUrl)) {
-        requestTileImage(fUrl, fKey, onTileLoaded);
-        break;
+      const fKey = `seamark:${pz}:${fx}:${fy}`;
+      const fUrl = getOpenSeaMapTileUrl(pz, fx, fy);
+      if (EMPTY_SEAMARK_TILES.has(fUrl)) continue;
+      if (hasMemoryTile(fKey)) break;
+      requestTileImage(fUrl, fKey, onTileLoaded);
+      break;
+    }
+
+    // Also ensure z=10 master pipeline layer is warmed immediately when zooming straight into z >= 12
+    if (!drewParent && targetZ >= 12) {
+      const s10Shift = z - 10;
+      const s10x = tx >> s10Shift;
+      const s10y = ty >> s10Shift;
+      const s10Key = `seamark:10:${s10x}:${s10y}`;
+      const s10Url = getOpenSeaMapTileUrl(10, s10x, s10y);
+      if (!hasMemoryTile(s10Key) && !EMPTY_SEAMARK_TILES.has(s10Url)) {
+        requestTileImage(s10Url, s10Key, onTileLoaded);
       }
     }
   }
@@ -823,7 +853,8 @@ export function renderLiveMapTiles(
   width: number,
   height: number,
   onTileLoaded: () => void,
-  showSeamarks: boolean = true
+  showSeamarks: boolean = true,
+  isInteracting: boolean = false
 ): { totalTiles: number; renderedTiles: number } {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
     return { totalTiles: 0, renderedTiles: 0 };
@@ -996,42 +1027,46 @@ export function renderLiveMapTiles(
           tileHeight,
           onTileLoaded,
           isWrappedLon,
-          expectedTileW
+          expectedTileW,
+          isInteracting
         );
       }
     }
   }
 
-  // Background pre-fetch: 1-tile buffer around visible area so panning is 100% instant
-  const bufMinX = Math.max(0, minTileX - 1);
-  const bufMaxX = Math.min(numTiles - 1, maxTileX + 1);
-  const bufMinY = Math.max(0, minTileY - 1);
-  const bufMaxY = Math.min(numTiles - 1, maxTileY + 1);
+  // Skip offscreen buffer/parent prefetching while user is actively dragging/pinching for zero-jank 60fps interaction
+  if (!isInteracting) {
+    // Background pre-fetch: 1-tile buffer around visible area so panning is 100% instant
+    const bufMinX = Math.max(0, minTileX - 1);
+    const bufMaxX = Math.min(numTiles - 1, maxTileX + 1);
+    const bufMinY = Math.max(0, minTileY - 1);
+    const bufMaxY = Math.min(numTiles - 1, maxTileY + 1);
 
-  for (let bx = bufMinX; bx <= bufMaxX; bx++) {
-    for (let by = bufMinY; by <= bufMaxY; by++) {
-      if (bx >= minTileX && bx <= maxTileX && by >= minTileY && by <= maxTileY) {
-        continue;
+    for (let bx = bufMinX; bx <= bufMaxX; bx++) {
+      for (let by = bufMinY; by <= bufMaxY; by++) {
+        if (bx >= minTileX && bx <= maxTileX && by >= minTileY && by <= maxTileY) {
+          continue;
+        }
+        const bUrl = getLiveTileUrl(provider, z, bx, by);
+        const bKey = makeTileKey(provider, z, bx, by);
+        requestTileImage(bUrl, bKey, onTileLoaded, getProviderFallbackUrls(provider, z, bx, by));
       }
-      const bUrl = getLiveTileUrl(provider, z, bx, by);
-      const bKey = makeTileKey(provider, z, bx, by);
-      requestTileImage(bUrl, bKey, onTileLoaded, getProviderFallbackUrls(provider, z, bx, by));
     }
-  }
 
-  // Pre-load parent level z-1 to always guarantee instant zooming out
-  if (z > 2) {
-    const pz = z - 1;
-    const pMinX = minTileX >> 1;
-    const pMaxX = maxTileX >> 1;
-    const pMinY = minTileY >> 1;
-    const pMaxY = maxTileY >> 1;
-    for (let px = pMinX; px <= pMaxX; px++) {
-      for (let py = pMinY; py <= pMaxY; py++) {
-        const pKey = makeTileKey(provider, pz, px, py);
-        if (!hasMemoryTile(pKey)) {
-          const pUrl = getLiveTileUrl(provider, pz, px, py);
-          requestTileImage(pUrl, pKey, onTileLoaded, getProviderFallbackUrls(provider, pz, px, py));
+    // Pre-load parent level z-1 to always guarantee instant zooming out
+    if (z > 2) {
+      const pz = z - 1;
+      const pMinX = minTileX >> 1;
+      const pMaxX = maxTileX >> 1;
+      const pMinY = minTileY >> 1;
+      const pMaxY = maxTileY >> 1;
+      for (let px = pMinX; px <= pMaxX; px++) {
+        for (let py = pMinY; py <= pMaxY; py++) {
+          const pKey = makeTileKey(provider, pz, px, py);
+          if (!hasMemoryTile(pKey)) {
+            const pUrl = getLiveTileUrl(provider, pz, px, py);
+            requestTileImage(pUrl, pKey, onTileLoaded, getProviderFallbackUrls(provider, pz, px, py));
+          }
         }
       }
     }
@@ -1447,10 +1482,10 @@ export async function preCacheAreaTiles(
     if (!uniqueUrlsMap.has(t.url)) uniqueUrlsMap.set(t.url, t);
   });
 
-  // Also include OpenSeaMap Seamark overlay tiles (z=8..14, capped cleanly at 500) so buoys & pipelines work offline & overzoom smoothly
+  // Also include OpenSeaMap Seamark overlay tiles (z=8..14, always including z=10 master pipeline layer)
   const seamarkTiles: Array<{ url: string; z: number; x: number; y: number }> = [];
   if (includeSeamarks && maxZoom >= 8) {
-    const smMinZ = Math.max(8, minZoom);
+    const smMinZ = Math.min(10, Math.max(8, minZoom));
     const smMaxZ = Math.min(14, maxZoom);
     for (let z = smMinZ; z <= smMaxZ && seamarkTiles.length < 500; z++) {
       const numTiles = 1 << z;
