@@ -29,7 +29,10 @@ import {
   Play,
   Clock,
   RotateCcw,
-  Satellite
+  Satellite,
+  BookOpen,
+  ArrowLeft,
+  AlertTriangle
 } from 'lucide-react';
 import { SerialPortStatus } from '../types';
 import { 
@@ -97,6 +100,45 @@ export const Header: React.FC<HeaderProps> = ({
   const [otgLicense, setOtgLicense] = useState(() => getOtgLicenseStatus());
   const [appVersionDisplay, setAppVersionDisplay] = useState<string>(APP_VERSION);
   const [appBuildDisplay, setAppBuildDisplay] = useState<string>(APP_BUILD);
+  const [showFactoryConfirm, setShowFactoryConfirm] = useState<boolean>(false);
+  const [helpLanguage, setHelpLanguage] = useState<'en' | 'fa' | null>(null);
+
+  const closeAboutModal = () => {
+    setShowFactoryConfirm(false);
+    setHelpLanguage(null);
+    setShowAboutModal(false);
+  };
+
+  useEffect(() => {
+    if (!showAboutModal) {
+      setShowFactoryConfirm(false);
+      setHelpLanguage(null);
+    }
+  }, [showAboutModal]);
+
+  const handleFactoryResetConfirm = () => {
+    const settingsKeysToReset = [
+      'mariner_gnss_constellation_mode',
+      'mariner_gnss_unit_system',
+      'mariner_gnss_browser_preview',
+      'mariner_hw_gnss_constellations_v1',
+      'mariner_chart_heading_mode_v2',
+      'mariner_map_mode_v3',
+      'mariner_live_provider_v3',
+      'mariner_custom_tile_url_v1',
+      'mariner_nmea_bg_keepalive',
+      'mariner_pro_active_nav_session_v2',
+      'mariner_pro_active_target_wp_id_v2',
+      'mariner_pro_active_route_id_v4',
+    ];
+    try {
+      settingsKeysToReset.forEach((key) => localStorage.removeItem(key));
+    } catch {}
+    setShowFactoryConfirm(false);
+    setHelpLanguage(null);
+    setShowAboutModal(false);
+    window.location.reload();
+  };
 
   // Synchronize with native Android package version (via Capacitor App)
   useEffect(() => {
@@ -453,10 +495,10 @@ export const Header: React.FC<HeaderProps> = ({
       {showAboutModal && typeof document !== 'undefined' && createPortal(
         <div
           className="fixed inset-0 z-[99999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn"
-          onClick={() => setShowAboutModal(false)}
+          onClick={closeAboutModal}
         >
           <div
-            className={`w-full max-w-md p-6 rounded-2xl border shadow-2xl flex flex-col gap-4 text-left transition-all ${
+            className={`w-full max-w-md max-h-[90vh] overflow-y-auto p-5 sm:p-6 rounded-2xl border shadow-2xl flex flex-col gap-4 text-left transition-all ${
               isNightMode
                 ? 'bg-zinc-950 border-red-900/80 text-red-100'
                 : 'bg-slate-900 border-slate-700 text-slate-200'
@@ -482,7 +524,7 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setShowAboutModal(false)}
+                onClick={closeAboutModal}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
                 title="Close"
               >
@@ -490,290 +532,527 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </div>
 
-            {/* App Details Card */}
-            <div className="p-4 bg-slate-950/80 rounded-xl border border-slate-800 flex flex-col gap-3 font-sans">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Developer
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = devClickCount + 1;
-                    setDevClickCount(next);
-                    if (next >= 5) {
-                      setShowDevPinPrompt(true);
-                      setDevClickCount(0);
-                      setDevPinError(null);
-                    }
-                  }}
-                  className="text-sm font-bold text-white font-mono hover:text-cyan-300 transition-colors cursor-pointer select-none"
-                  title="Developer"
-                >
-                  M-Tech
-                </button>
-              </div>
+            {helpLanguage ? (
+              <div className="flex flex-col gap-3 animate-fadeIn">
+                {/* Help Top Controls */}
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setHelpLanguage(null)}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>{helpLanguage === 'fa' ? 'بازگشت' : 'Back'}</span>
+                  </button>
 
-              {/* Developer PIN Prompt - Only appears after 5 taps on M-Tech */}
-              {showDevPinPrompt && (
-                <form
-                  onSubmit={handleDevPinSubmit}
-                  className="p-3 bg-slate-900 border border-slate-700 rounded-xl flex flex-col gap-2 animate-fadeIn"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-mono font-bold text-slate-300 flex items-center gap-1.5">
-                      <Lock className="w-3.5 h-3.5 text-cyan-400" />
-                      <span>Developer Password:</span>
-                    </span>
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => {
-                        setShowDevPinPrompt(false);
-                        setDevPinError(null);
-                      }}
-                      className="text-[10px] text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-800"
+                      onClick={() => setHelpLanguage('en')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold border transition-colors cursor-pointer ${
+                        helpLanguage === 'en'
+                          ? 'bg-cyan-500 text-slate-950 border-cyan-400'
+                          : 'bg-slate-800 text-slate-300 border-slate-700 hover:text-white'
+                      }`}
                     >
-                      Cancel
+                      English
                     </button>
-                  </div>
-                  <div className="flex gap-2">
-                    <input
-                      type="password"
-                      value={devPinInput}
-                      onChange={(e) => {
-                        setDevPinInput(e.target.value);
-                        setDevPinError(null);
-                      }}
-                      placeholder="Enter Passcode"
-                      autoFocus
-                      className="flex-1 bg-slate-950 border border-slate-700 focus:border-cyan-500 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white outline-none"
-                    />
-                    <button
-                      type="submit"
-                      className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-cyan-400 text-xs font-bold font-mono rounded-lg border border-slate-700 transition-colors cursor-pointer"
-                    >
-                      Unlock
-                    </button>
-                  </div>
-                  {devPinError && (
-                    <span className="text-[11px] text-rose-400 font-mono">{devPinError}</span>
-                  )}
-                </form>
-              )}
-
-              {/* Sandbox License & Myket Simulator - Accessible only when active via 5 clicks & Passcode */}
-              {showDevTools && (
-                <div className="flex flex-col gap-2 p-3 bg-slate-900 border border-amber-500/50 rounded-xl">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-amber-300 font-mono flex items-center gap-1.5">
-                      <ShieldAlert className="w-4 h-4 text-amber-400" />
-                      <span>Sandbox License & Myket Simulator</span>
-                    </span>
                     <button
                       type="button"
-                      onClick={() => setShowDevTools(false)}
-                      className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 hover:text-white"
-                      title="Hide Sandbox"
+                      onClick={() => setHelpLanguage('fa')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold border transition-colors cursor-pointer ${
+                        helpLanguage === 'fa'
+                          ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                          : 'bg-slate-800 text-slate-300 border-slate-700 hover:text-white'
+                      }`}
                     >
-                      Hide
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        deactivateLicense();
-                        simulateAppAgeDays(10);
-                        showToastMessage('Simulated: Day 10 (Normal Active)');
-                        setOtgLicense(getOtgLicenseStatus());
-                      }}
-                      className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-emerald-300 text-left flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Play className="w-3 h-3 text-emerald-400 shrink-0" />
-                      <span className="truncate">1. Day 10 (Normal)</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        deactivateLicense();
-                        simulateAppAgeDays(155);
-                        showToastMessage('Simulated: Day 155 (5-Month Grace Warning)');
-                        setOtgLicense(getOtgLicenseStatus());
-                      }}
-                      className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-amber-300 text-left flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Clock className="w-3 h-3 text-amber-400 shrink-0" />
-                      <span className="truncate">2. Day 155 (Warning)</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        deactivateLicense();
-                        simulateAppAgeDays(185);
-                        showToastMessage('Simulated: Day 185 (6-Month Trial Expired)');
-                        setOtgLicense(getOtgLicenseStatus());
-                      }}
-                      className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-rose-300 text-left flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Lock className="w-3 h-3 text-rose-400 shrink-0" />
-                      <span className="truncate">3. Day 185 (Expired)</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        activateViaMyket();
-                        showToastMessage('Simulated: Store Purchase Active');
-                        setOtgLicense(getOtgLicenseStatus());
-                      }}
-                      className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-cyan-300 text-left flex items-center gap-1.5 cursor-pointer"
-                      title="Simulates successful Myket in-app purchase in developer sandbox"
-                    >
-                      <ShoppingCart className="w-3 h-3 text-cyan-400 shrink-0" />
-                      <span className="truncate">4. Store Purchase</span>
-                    </button>
-                  </div>
-
-                  <div className="flex gap-1.5 pt-1">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await resetPersistentTrialToDay0('2450');
-                        showToastMessage('Trial Reset to Day 0 (Persistent & Server Synced)');
-                        setOtgLicense(getOtgLicenseStatus());
-                      }}
-                      className="flex-1 py-1 text-[10px] text-slate-300 hover:text-white bg-slate-950 border border-slate-800 rounded flex items-center justify-center gap-1 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3 text-slate-400" />
-                      <span>Reset Day 0</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDeveloperMode(false);
-                        deactivateLicense();
-                        setIsDevUnlocked(false);
-                        setShowDevTools(false);
-                        showToastMessage('Developer Mode Locked');
-                        setOtgLicense(getOtgLicenseStatus());
-                      }}
-                      className="flex-1 py-1 text-[10px] text-rose-400 hover:text-rose-200 bg-slate-950 border border-rose-900/50 rounded flex items-center justify-center gap-1 cursor-pointer"
-                    >
-                      <Lock className="w-3 h-3 text-rose-400" />
-                      <span>Lock & Exit</span>
+                      Persian
                     </button>
                   </div>
                 </div>
-              )}
 
-              <div className="flex items-center justify-between border-t border-slate-800/80 pt-2.5">
-                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Official Support Email
-                </span>
-                <a
-                  href={`mailto:${OFFICIAL_SUPPORT_EMAIL}`}
-                  className="text-xs font-mono font-bold text-cyan-400 hover:underline"
-                >
-                  {OFFICIAL_SUPPORT_EMAIL}
-                </a>
-              </div>
+                {helpLanguage === 'fa' ? (
+                  <div
+                    dir="rtl"
+                    className="p-3.5 bg-slate-950/90 rounded-xl border border-slate-800 flex flex-col gap-3 text-right leading-relaxed"
+                  >
+                    <div>
+                      <h4 className="text-sm font-bold text-cyan-300 mb-1">
+                        آشنایی سریع با Mariner Pro-Link
+                      </h4>
+                      <p className="text-xs text-slate-300">
+                        یک سامانه جامع ناوبری دریایی، قطب‌نمای دیجیتال، چارت آفلاین/آنلاین و مبدل خروجی سخت‌افزاری NMEA 0183 از طریق کابل USB OTG برای اتصال به پلاتر، اتوپایلوت و تجهیزات پل فرماندهی است.
+                      </p>
+                    </div>
 
-              <div className="flex items-center justify-between border-t border-slate-800/80 pt-2.5">
-                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Software Version
-                </span>
-                <span className="text-xs font-mono font-bold text-cyan-300 bg-cyan-950/60 border border-cyan-500/40 px-2 py-0.5 rounded shadow-sm">
-                  v{appVersionDisplay} ({appBuildDisplay})
-                </span>
-              </div>
+                    <div className="border-t border-slate-800/80 pt-2.5 flex flex-col gap-2 text-xs">
+                      <div className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-800">
+                        <div className="font-bold text-cyan-300 mb-0.5">۱. تب GPS (ماهواره‌ها و وضعیت سیگنال)</div>
+                        <p className="text-slate-300 text-[11px]">
+                          نمایش رادار آسمان و موقعیت ماهواره‌ها، قدرت سیگنال (SNR)، انتخاب منظومه ماهواره‌ای (AUTO، GPS، GLONASS، GALILEO، BEIDOU)، دقت قفل موقعیت و انتخاب واحد نمایش (متریک، امپریال یا دریایی).
+                        </p>
+                      </div>
 
-              <div className="flex items-center justify-between border-t border-slate-800/80 pt-2.5">
-                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Architecture
-                </span>
-                <span className="text-xs text-slate-300 font-mono">
-                  NMEA 0183 & Marine PWA
-                </span>
-              </div>
+                      <div className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-800">
+                        <div className="font-bold text-cyan-300 mb-0.5">۲. تب Nav (قطب‌نما و اطلاعات ناوبری)</div>
+                        <p className="text-slate-300 text-[11px]">
+                          صفحه قطب‌نمای دریایی با نمایش هدینگ مغناطیسی، حقیقی و COG، تنظیم فیلتر لرزش‌گیر و نرخ نوسازی، کالیبراسیون انحراف، و نمایش دقیق مختصات (DDM)، سرعت (SOG)، جهت حرکت و ارتفاع.
+                        </p>
+                      </div>
 
-              {/* Feedback via Email */}
-              <div className="flex items-center justify-between border-t border-slate-800/80 pt-2.5">
-                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Feedback
-                </span>
-                <a
-                  href={`mailto:${OFFICIAL_SUPPORT_EMAIL}?subject=Mariner%20Pro-Link%20Feedback%20%26%20Suggestions&body=Hi%20Mariner%20Team%2C%0A%0AHere%20is%20my%20feedback%20regarding%20the%20app%3A%0A`}
-                  className="px-3 py-1.5 bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/50 rounded-lg text-xs font-mono font-bold text-cyan-300 flex items-center gap-1.5 transition-all shadow-sm"
-                  title="Feedback"
-                >
-                  <Mail className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Feedback</span>
-                </a>
-              </div>
+                      <div className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-800">
+                        <div className="font-bold text-cyan-300 mb-0.5">۳. تب Chart (نقشه دریایی و مسیریابی)</div>
+                        <p className="text-slate-300 text-[11px]">
+                          نقشه ماهواره‌ای و چارت دریانوردی همراه با حالت آفلاین، ثبت پرچم (Flag) و طراحی مسیر (Route)، ناوبری زنده به سمت مقصد (نمایش BRG، فاصله، XTE، TTG و ETA)، لایه‌های علائم دریایی، خطوط لوله و اعماق، حالت تمام‌صفحه و ذخیره آفلاین محدوده نقشه.
+                        </p>
+                      </div>
 
-              {/* Myket Link / Purchase */}
-              <div className="flex items-center justify-between border-t border-slate-800/80 pt-2.5">
-                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Myket Store
-                </span>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await Browser.open({ url: MYKET_DETAILS_INTENT, windowName: '_system' });
-                    } catch {
-                      window.open(MYKET_WEB_URL, '_blank');
-                    }
-                  }}
-                  className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 rounded-lg text-xs font-bold text-amber-300 flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
-                  title="Application Store Page"
-                >
-                  <ShoppingCart className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Myket Store</span>
-                  <ExternalLink className="w-3 h-3 text-amber-400/80" />
-                </button>
-              </div>
+                      <div className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-800">
+                        <div className="font-bold text-cyan-300 mb-0.5">۴. تب NMEA Output (خروجی سخت‌افزاری)</div>
+                        <p className="text-slate-300 text-[11px]">
+                          ارسال زنده جملات استاندارد NMEA 0183 (مانند HDG، HDT، RMC، GGA، VTG و...) روی درگاه سریال USB OTG با نرخ باود قابل تنظیم (۴۸۰۰ تا ۱۱۵۲۰۰) و حفظ فعالیت در پس‌زمینه برای پلاترها و اتوپایلوت.
+                        </p>
+                      </div>
 
-              <div className="flex items-center justify-between border-t border-slate-800/80 pt-2.5">
-                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Core Navigation
-                </span>
-                <span className="text-xs font-mono font-bold text-emerald-400 bg-emerald-950/60 border border-emerald-500/40 px-2 py-0.5 rounded">
-                  ✓ Unlocked & Free
-                </span>
-              </div>
+                      <div className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-800">
+                        <div className="font-bold text-cyan-300 mb-0.5">۵. تب NMEA Monitor (مانیتور و عیب‌یابی)</div>
+                        <p className="text-slate-300 text-[11px]">
+                          مشاهده لحظه‌ای بسته‌های ارسالی و دریافتی روی پورت سریال، بررسی صحت Checksum، توقف موقت یا پاک‌سازی لاگ‌ها و مشاهده راهنمای اتصال درایور USB OTG.
+                        </p>
+                      </div>
 
-              <div className="flex items-center justify-between border-t border-slate-800/80 pt-2.5">
-                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  License Status
-                </span>
-                {isActivated ? (
-                  <span className="text-xs font-mono font-bold text-emerald-400 bg-emerald-950/60 border border-emerald-500/40 px-2 py-0.5 rounded flex items-center gap-1 shadow-[0_0_8px_rgba(16,185,129,0.3)]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    ACTIVATED
-                  </span>
+                      <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/80">
+                        <div className="font-bold text-amber-300 mb-0.5">ابزارهای نوار بالا</div>
+                        <p className="text-slate-300 text-[11px]">
+                          دکمه چشم برای روشن ماندن دائمی صفحه در عرشه، دکمه ماه برای حالت دید در شب (نور قرمز)، و بخش Mariner Pro-Link برای بازگشت به تنظیمات کارخانه، راهنما، ارسال بازخورد و صفحه مایکت.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
                 ) : (
-                  <span className="text-xs font-mono font-bold text-slate-300 bg-slate-900 border border-slate-700 px-2 py-0.5 rounded">
-                    Official Release
-                  </span>
-                )}
-              </div>
-            </div>
+                  <div
+                    dir="ltr"
+                    className="p-3.5 bg-slate-950/90 rounded-xl border border-slate-800 flex flex-col gap-3 text-left leading-relaxed"
+                  >
+                    <div>
+                      <h4 className="text-sm font-bold text-cyan-300 mb-1">
+                        Mariner Pro-Link Overview
+                      </h4>
+                      <p className="text-xs text-slate-300">
+                        An all-in-one marine navigation suite combining live GNSS &amp; compass instruments, offline/online nautical charts, and a hardware USB OTG NMEA 0183 bridge for plotters and autopilots.
+                      </p>
+                    </div>
 
-            {/* Modal Actions */}
-            <div className="pt-2 border-t border-slate-800">
-              <button
-                type="button"
-                onClick={() => setShowAboutModal(false)}
-                className="w-full py-2.5 px-3 rounded-lg text-xs font-bold text-slate-400 hover:text-white bg-slate-800/60 hover:bg-slate-800 transition-colors cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
+                    <div className="border-t border-slate-800/80 pt-2.5 flex flex-col gap-2 text-xs">
+                      <div className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-800">
+                        <div className="font-bold text-cyan-300 mb-0.5">1. GPS Tab (Satellites &amp; Fix Status)</div>
+                        <p className="text-slate-300 text-[11px]">
+                          Live satellite sky-view radar, SNR signal bars, constellation filter (AUTO, GPS, GLONASS, GALILEO, BEIDOU), fix accuracy/HDOP, and unit system selector (Metric, Imperial, Nautical).
+                        </p>
+                      </div>
+
+                      <div className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-800">
+                        <div className="font-bold text-cyan-300 mb-0.5">2. Nav Tab (Marine Compass &amp; Position)</div>
+                        <p className="text-slate-300 text-[11px]">
+                          Digital compass dial supporting Magnetic, True, and COG heading, adjustable damping and refresh rate, heading offset calibration, plus DDM coordinates, SOG, COG, and manual position testing.
+                        </p>
+                      </div>
+
+                      <div className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-800">
+                        <div className="font-bold text-cyan-300 mb-0.5">3. Chart Tab (Nautical Chart &amp; Routing)</div>
+                        <p className="text-slate-300 text-[11px]">
+                          Satellite &amp; marine chart layers plus offline Vector mode, custom Flags and Route Waypoint planning, active Voyage Navigation (BRG, DTG, XTE, TTG, ETA), seamarks, pipelines, depth soundings, fullscreen helm HUD, and offline tile Sync.
+                        </p>
+                      </div>
+
+                      <div className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-800">
+                        <div className="font-bold text-cyan-300 mb-0.5">4. NMEA Output Tab (Serial Transmitter)</div>
+                        <p className="text-slate-300 text-[11px]">
+                          Streams live NMEA 0183 sentences (HDG, HDT, RMC, GGA, VTG, etc.) over USB OTG serial (4800–115200 baud) with selectable talker IDs and background keep-alive for marine electronics.
+                        </p>
+                      </div>
+
+                      <div className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-800">
+                        <div className="font-bold text-cyan-300 mb-0.5">5. NMEA Monitor Tab (Traffic &amp; Drivers)</div>
+                        <p className="text-slate-300 text-[11px]">
+                          Inspects real-time serial TX/RX NMEA sentences, verifies checksums, pauses or clears logs, and provides USB OTG hardware driver connection guidance.
+                        </p>
+                      </div>
+
+                      <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/80">
+                        <div className="font-bold text-amber-300 mb-0.5">Header Quick Controls</div>
+                        <p className="text-slate-300 text-[11px]">
+                          Use the Eye icon to keep the helm screen awake, the Moon icon for Night Watch red mode, and tap Mariner Pro-Link for Factory Reset, Help, Feedback, and Myket Store.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-1 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setHelpLanguage(null)}
+                    className="flex-1 py-2.5 px-3 rounded-lg text-xs font-bold text-cyan-300 hover:text-white bg-cyan-950/60 hover:bg-cyan-900/70 border border-cyan-500/40 transition-colors cursor-pointer"
+                  >
+                    {helpLanguage === 'fa' ? 'بازگشت به منو' : 'Back to Menu'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={closeAboutModal}
+                    className="flex-1 py-2.5 px-3 rounded-lg text-xs font-bold text-slate-400 hover:text-white bg-slate-800/60 hover:bg-slate-800 transition-colors cursor-pointer"
+                  >
+                    {helpLanguage === 'fa' ? 'بستن' : 'Close'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* App Details Card */}
+                <div className="p-4 bg-slate-950/80 rounded-xl border border-slate-800 flex flex-col gap-3 font-sans">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                      Developer
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = devClickCount + 1;
+                        setDevClickCount(next);
+                        if (next >= 5) {
+                          setShowDevPinPrompt(true);
+                          setDevClickCount(0);
+                          setDevPinError(null);
+                        }
+                      }}
+                      className="text-sm font-bold text-white font-mono hover:text-cyan-300 transition-colors cursor-pointer select-none"
+                      title="Developer"
+                    >
+                      M-Tech
+                    </button>
+                  </div>
+
+                  {/* Developer PIN Prompt - Only appears after 5 taps on M-Tech */}
+                  {showDevPinPrompt && (
+                    <form
+                      onSubmit={handleDevPinSubmit}
+                      className="p-3 bg-slate-900 border border-slate-700 rounded-xl flex flex-col gap-2 animate-fadeIn"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-mono font-bold text-slate-300 flex items-center gap-1.5">
+                          <Lock className="w-3.5 h-3.5 text-cyan-400" />
+                          <span>Developer Password:</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowDevPinPrompt(false);
+                            setDevPinError(null);
+                          }}
+                          className="text-[10px] text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-800"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                      <div className="flex gap-2">
+                        <input
+                          type="password"
+                          value={devPinInput}
+                          onChange={(e) => {
+                            setDevPinInput(e.target.value);
+                            setDevPinError(null);
+                          }}
+                          placeholder="Enter Passcode"
+                          autoFocus
+                          className="flex-1 bg-slate-950 border border-slate-700 focus:border-cyan-500 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white outline-none"
+                        />
+                        <button
+                          type="submit"
+                          className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-cyan-400 text-xs font-bold font-mono rounded-lg border border-slate-700 transition-colors cursor-pointer"
+                        >
+                          Unlock
+                        </button>
+                      </div>
+                      {devPinError && (
+                        <span className="text-[11px] text-rose-400 font-mono">{devPinError}</span>
+                      )}
+                    </form>
+                  )}
+
+                  {/* Sandbox License & Myket Simulator - Accessible only when active via 5 clicks & Passcode */}
+                  {showDevTools && (
+                    <div className="flex flex-col gap-2 p-3 bg-slate-900 border border-amber-500/50 rounded-xl">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-amber-300 font-mono flex items-center gap-1.5">
+                          <ShieldAlert className="w-4 h-4 text-amber-400" />
+                          <span>Sandbox License & Myket Simulator</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowDevTools(false)}
+                          className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 hover:text-white"
+                          title="Hide Sandbox"
+                        >
+                          Hide
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            deactivateLicense();
+                            simulateAppAgeDays(10);
+                            showToastMessage('Simulated: Day 10 (Normal Active)');
+                            setOtgLicense(getOtgLicenseStatus());
+                          }}
+                          className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-emerald-300 text-left flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Play className="w-3 h-3 text-emerald-400 shrink-0" />
+                          <span className="truncate">1. Day 10 (Normal)</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            deactivateLicense();
+                            simulateAppAgeDays(155);
+                            showToastMessage('Simulated: Day 155 (5-Month Grace Warning)');
+                            setOtgLicense(getOtgLicenseStatus());
+                          }}
+                          className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-amber-300 text-left flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Clock className="w-3 h-3 text-amber-400 shrink-0" />
+                          <span className="truncate">2. Day 155 (Warning)</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            deactivateLicense();
+                            simulateAppAgeDays(185);
+                            showToastMessage('Simulated: Day 185 (6-Month Trial Expired)');
+                            setOtgLicense(getOtgLicenseStatus());
+                          }}
+                          className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-rose-300 text-left flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Lock className="w-3 h-3 text-rose-400 shrink-0" />
+                          <span className="truncate">3. Day 185 (Expired)</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            activateViaMyket();
+                            showToastMessage('Simulated: Store Purchase Active');
+                            setOtgLicense(getOtgLicenseStatus());
+                          }}
+                          className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-cyan-300 text-left flex items-center gap-1.5 cursor-pointer"
+                          title="Simulates successful Myket in-app purchase in developer sandbox"
+                        >
+                          <ShoppingCart className="w-3 h-3 text-cyan-400 shrink-0" />
+                          <span className="truncate">4. Store Purchase</span>
+                        </button>
+                      </div>
+
+                      <div className="flex gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await resetPersistentTrialToDay0('2450');
+                            showToastMessage('Trial Reset to Day 0 (Persistent & Server Synced)');
+                            setOtgLicense(getOtgLicenseStatus());
+                          }}
+                          className="flex-1 py-1 text-[10px] text-slate-300 hover:text-white bg-slate-950 border border-slate-800 rounded flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3 text-slate-400" />
+                          <span>Reset Day 0</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeveloperMode(false);
+                            deactivateLicense();
+                            setIsDevUnlocked(false);
+                            setShowDevTools(false);
+                            showToastMessage('Developer Mode Locked');
+                            setOtgLicense(getOtgLicenseStatus());
+                          }}
+                          className="flex-1 py-1 text-[10px] text-rose-400 hover:text-rose-200 bg-slate-950 border border-rose-900/50 rounded flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Lock className="w-3 h-3 text-rose-400" />
+                          <span>Lock & Exit</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Factory Settings (Reset App Defaults with Yes/No confirmation) */}
+                  <div className="flex flex-col gap-2 border-t border-slate-800/80 pt-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                        Factory Settings
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowFactoryConfirm((prev) => !prev)}
+                        className="px-3 py-1.5 bg-rose-950/80 hover:bg-rose-900 border border-rose-500/50 rounded-lg text-xs font-mono font-bold text-rose-300 flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                        title="Reset app settings to factory defaults"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 text-rose-400" />
+                        <span>Reset Defaults</span>
+                      </button>
+                    </div>
+
+                    {showFactoryConfirm && (
+                      <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-500/60 flex flex-col gap-2.5 animate-fadeIn">
+                        <div className="flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                          <div className="text-[11px] leading-relaxed text-slate-200">
+                            <div className="font-bold text-rose-200 mb-0.5">
+                              Restore all settings to factory defaults?
+                            </div>
+                            <div className="text-slate-300/90">
+                              Resets GNSS, compass, chart modes, NMEA output, and active navigation state. Saved routes, flags, offline tiles, and license remain intact.
+                            </div>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={handleFactoryResetConfirm}
+                            className="py-1.5 px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold font-mono transition-colors cursor-pointer"
+                          >
+                            Yes
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowFactoryConfirm(false)}
+                            className="py-1.5 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold font-mono border border-slate-700 transition-colors cursor-pointer"
+                          >
+                            No
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between border-t border-slate-800/80 pt-2.5">
+                    <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                      Software Version
+                    </span>
+                    <span className="text-xs font-mono font-bold text-cyan-300 bg-cyan-950/60 border border-cyan-500/40 px-2 py-0.5 rounded shadow-sm">
+                      v{appVersionDisplay} ({appBuildDisplay})
+                    </span>
+                  </div>
+
+                  {/* Help (English & Persian summary of app and tabs) */}
+                  <div className="flex items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5">
+                    <span className="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                      <BookOpen className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>Help</span>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowFactoryConfirm(false);
+                          setHelpLanguage('en');
+                        }}
+                        className="px-2.5 py-1.5 bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/50 rounded-lg text-xs font-mono font-bold text-cyan-300 transition-all shadow-sm cursor-pointer"
+                      >
+                        English
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowFactoryConfirm(false);
+                          setHelpLanguage('fa');
+                        }}
+                        className="px-2.5 py-1.5 bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-500/50 rounded-lg text-xs font-mono font-bold text-emerald-300 transition-all shadow-sm cursor-pointer"
+                      >
+                        Persian
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Feedback via Email */}
+                  <div className="flex items-center justify-between border-t border-slate-800/80 pt-2.5">
+                    <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                      Feedback
+                    </span>
+                    <a
+                      href={`mailto:${OFFICIAL_SUPPORT_EMAIL}?subject=Mariner%20Pro-Link%20Feedback%20%26%20Suggestions&body=Hi%20Mariner%20Team%2C%0A%0AHere%20is%20my%20feedback%20regarding%20the%20app%3A%0A`}
+                      className="px-3 py-1.5 bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/50 rounded-lg text-xs font-mono font-bold text-cyan-300 flex items-center gap-1.5 transition-all shadow-sm"
+                      title="Feedback"
+                    >
+                      <Mail className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>Feedback</span>
+                    </a>
+                  </div>
+
+                  {/* Myket Link / Purchase */}
+                  <div className="flex items-center justify-between border-t border-slate-800/80 pt-2.5">
+                    <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                      Myket Store
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await Browser.open({ url: MYKET_DETAILS_INTENT, windowName: '_system' });
+                        } catch {
+                          window.open(MYKET_WEB_URL, '_blank');
+                        }
+                      }}
+                      className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 rounded-lg text-xs font-bold text-amber-300 flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                      title="Application Store Page"
+                    >
+                      <ShoppingCart className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Myket Store</span>
+                      <ExternalLink className="w-3 h-3 text-amber-400/80" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between border-t border-slate-800/80 pt-2.5">
+                    <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                      Core Navigation
+                    </span>
+                    <span className="text-xs font-mono font-bold text-emerald-400 bg-emerald-950/60 border border-emerald-500/40 px-2 py-0.5 rounded">
+                      ✓ Unlocked & Free
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between border-t border-slate-800/80 pt-2.5">
+                    <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                      License Status
+                    </span>
+                    {isActivated ? (
+                      <span className="text-xs font-mono font-bold text-emerald-400 bg-emerald-950/60 border border-emerald-500/40 px-2 py-0.5 rounded flex items-center gap-1 shadow-[0_0_8px_rgba(16,185,129,0.3)]">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                        ACTIVATED
+                      </span>
+                    ) : (
+                      <span className="text-xs font-mono font-bold text-slate-300 bg-slate-900 border border-slate-700 px-2 py-0.5 rounded">
+                        Official Release
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Modal Actions */}
+                <div className="pt-2 border-t border-slate-800">
+                  <button
+                    type="button"
+                    onClick={closeAboutModal}
+                    className="w-full py-2.5 px-3 rounded-lg text-xs font-bold text-slate-400 hover:text-white bg-slate-800/60 hover:bg-slate-800 transition-colors cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>,
         document.body
