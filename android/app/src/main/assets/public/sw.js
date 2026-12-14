@@ -21,7 +21,14 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) => {
       return Promise.all(
-        keys.filter((k) => k !== CACHE_NAME && !k.startsWith('mariner-tiles-')).map((k) => caches.delete(k))
+        keys
+          .filter(
+            (k) =>
+              k !== CACHE_NAME &&
+              !k.startsWith('mariner-tiles-') &&
+              !k.startsWith('mariner_live_tiles_')
+          )
+          .map((k) => caches.delete(k))
       );
     }).then(() => self.clients.claim())
   );

@@ -13,7 +13,7 @@ export const APP_CHANGELOG_HIGHLIGHTS = [
   'Background NMEA 0183 transmission with Screen WakeLock',
   'Navigate HUD: Real-time Speed (SOG) & Distance to First Waypoint',
   'Responsive Fullscreen Map with anti-overflow cache controls',
-  'OTG Hardware Serial 5-Month Grace Warning & 6-Month Myket License Engine'
+  'OTG Hardware Serial 8-Month Grace Warning & 9-Month Myket License Engine'
 ];
 
 /**

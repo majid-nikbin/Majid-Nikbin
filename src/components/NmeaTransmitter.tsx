@@ -297,7 +297,7 @@ export const NmeaTransmitter: React.FC<NmeaTransmitterProps> = ({
         </div>
       )}
 
-      {/* 5-Month Grace Warning Banner */}
+      {/* 8-Month Grace Warning Banner (1 month before 9-month expiration) */}
       {otgLicense.isWarningPeriod && !otgLicense.isWarningDismissed && (
         <div className="p-3.5 bg-amber-950/90 border border-amber-500/80 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-amber-200 shadow-lg animate-fadeIn">
           <div className="flex items-start sm:items-center gap-2.5">
@@ -332,14 +332,14 @@ export const NmeaTransmitter: React.FC<NmeaTransmitterProps> = ({
         </div>
       )}
 
-      {/* 6-Month Hard Expiration Banner */}
+      {/* 9-Month Hard Expiration Banner */}
       {otgLicense.isExpired && (
         <div className="p-3.5 bg-rose-950/90 border border-rose-600 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-rose-200 shadow-xl animate-fadeIn">
           <div className="flex items-center gap-2.5">
             <Lock className="w-5 h-5 text-rose-400 shrink-0" />
             <div className="flex flex-col gap-0.5">
               <span className="font-bold text-rose-200">
-                🔒 6-Month Free OTG Trial Period Has Expired.
+                🔒 9-Month Free OTG Trial Period Has Expired.
               </span>
               <span className="text-[11px] text-rose-300/80">
                 To connect USB serial cables and broadcast NMEA data, please unlock the full version from Myket.
@@ -563,7 +563,7 @@ export const NmeaTransmitter: React.FC<NmeaTransmitterProps> = ({
         </div>
       )}
 
-      {/* Myket Purchase & OTG License Expiration Modal (Triggered after 6 months) */}
+      {/* Myket Purchase & OTG License Expiration Modal (Triggered after 9 months) */}
       {showMyketModal && (
         <div 
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md animate-fadeIn"

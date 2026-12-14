@@ -6,7 +6,10 @@ import { createServer as createViteServer } from 'vite';
 
 const MASTER_SALT = 'MARINER_PRO_NAV_SALT_2026_SECRET_KEY';
 const DEVELOPER_PASSCODE = '2450';
-const TRIAL_DURATION_MS = 180 * 24 * 60 * 60 * 1000;
+const TRIAL_DURATION_MS = 270 * 24 * 60 * 60 * 1000;
+const MYKET_PACKAGE_ID = 'com.mariner.pro';
+const MYKET_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours server-side cache
+let myketVersionCache: { latestVersion: string | null; checkedAt: number } | null = null;
 
 interface DeviceTrialRecord {
   deviceId: string;
@@ -193,7 +196,7 @@ async function startServer() {
         isTrialExpired,
         isActivated: record.isActivated || false,
         activatedKey: record.activatedKey,
-        trialTotalDays: 180
+        trialTotalDays: 270
       });
     } catch (err: any) {
       console.error('Trial sync error:', err);
@@ -232,7 +235,7 @@ async function startServer() {
         message: 'Device trial reset to Day 0 successfully on authoritative registry.',
         deviceId: cleanDevId,
         firstInstallTs: now,
-        trialTotalDays: 180
+        trialTotalDays: 270
       });
     } catch (err: any) {
       console.error('Trial reset error:', err);
@@ -284,6 +287,48 @@ async function startServer() {
     } catch (err: any) {
       console.error('Activation error:', err);
       res.status(500).json({ error: 'Failed to process activation' });
+    }
+  });
+
+  // Cached Myket Storefront Version Lookup (for web/PWA fallback without CORS issues)
+  app.get('/api/app/myket-update', async (_req, res) => {
+    try {
+      const now = Date.now();
+      if (myketVersionCache && now - myketVersionCache.checkedAt < MYKET_CACHE_TTL_MS) {
+        return res.json({
+          ok: Boolean(myketVersionCache.latestVersion),
+          latestVersion: myketVersionCache.latestVersion,
+          cached: true
+        });
+      }
+
+      const response = await fetch(`https://myket.ir/app/${MYKET_PACKAGE_ID}`, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+          'Accept-Language': 'fa-IR,fa;q=0.9,en;q=0.8'
+        },
+        signal: AbortSignal.timeout(5000)
+      });
+
+      if (!response.ok) {
+        myketVersionCache = { latestVersion: null, checkedAt: now - MYKET_CACHE_TTL_MS + 30 * 60 * 1000 };
+        return res.json({ ok: false, latestVersion: null, status: response.status });
+      }
+
+      const html = await response.text();
+      const swMatch = html.match(/"softwareVersion"\s*:\s*"([0-9]+(?:\.[0-9]+)+)"/i);
+      const vnMatch = swMatch || html.match(/"versionName"\s*:\s*"([0-9]+(?:\.[0-9]+)+)"/i);
+      const faMatch = vnMatch || html.match(/نسخه\s*[:：]?\s*([0-9]+(?:\.[0-9]+)+)/);
+      const latestVersion = faMatch ? faMatch[1].trim() : null;
+
+      myketVersionCache = { latestVersion, checkedAt: now };
+      return res.json({
+        ok: Boolean(latestVersion),
+        latestVersion,
+        cached: false
+      });
+    } catch {
+      return res.json({ ok: false, latestVersion: null });
     }
   });
 

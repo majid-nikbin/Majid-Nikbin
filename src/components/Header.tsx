@@ -53,6 +53,7 @@ import {
 import { Browser } from '@capacitor/browser';
 import { App as CapApp } from '@capacitor/app';
 import { APP_VERSION, APP_BUILD } from '../config/version';
+import { getCachedAvailableUpdate, MyketUpdateInfo } from '../services/myketUpdateService';
 
 export type ActiveTab = 'gps' | 'nav' | 'route' | 'transmit' | 'monitor' | 'drivers';
 
@@ -102,6 +103,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [appBuildDisplay, setAppBuildDisplay] = useState<string>(APP_BUILD);
   const [showFactoryConfirm, setShowFactoryConfirm] = useState<boolean>(false);
   const [helpLanguage, setHelpLanguage] = useState<'en' | 'fa' | null>(null);
+  const [cachedUpdate, setCachedUpdate] = useState<MyketUpdateInfo | null>(null);
 
   const closeAboutModal = () => {
     setShowFactoryConfirm(false);
@@ -113,6 +115,8 @@ export const Header: React.FC<HeaderProps> = ({
     if (!showAboutModal) {
       setShowFactoryConfirm(false);
       setHelpLanguage(null);
+    } else {
+      getCachedAvailableUpdate().then(setCachedUpdate);
     }
   }, [showAboutModal]);
 
@@ -816,28 +820,28 @@ export const Header: React.FC<HeaderProps> = ({
                           type="button"
                           onClick={() => {
                             deactivateLicense();
-                            simulateAppAgeDays(155);
-                            showToastMessage('Simulated: Day 155 (5-Month Grace Warning)');
+                            simulateAppAgeDays(245);
+                            showToastMessage('Simulated: Day 245 (8-Month Grace Warning)');
                             setOtgLicense(getOtgLicenseStatus());
                           }}
                           className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-amber-300 text-left flex items-center gap-1.5 cursor-pointer"
                         >
                           <Clock className="w-3 h-3 text-amber-400 shrink-0" />
-                          <span className="truncate">2. Day 155 (Warning)</span>
+                          <span className="truncate">2. Day 245 (Warning)</span>
                         </button>
 
                         <button
                           type="button"
                           onClick={() => {
                             deactivateLicense();
-                            simulateAppAgeDays(185);
-                            showToastMessage('Simulated: Day 185 (6-Month Trial Expired)');
+                            simulateAppAgeDays(275);
+                            showToastMessage('Simulated: Day 275 (9-Month Trial Expired)');
                             setOtgLicense(getOtgLicenseStatus());
                           }}
                           className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-rose-300 text-left flex items-center gap-1.5 cursor-pointer"
                         >
                           <Lock className="w-3 h-3 text-rose-400 shrink-0" />
-                          <span className="truncate">3. Day 185 (Expired)</span>
+                          <span className="truncate">3. Day 275 (Expired)</span>
                         </button>
 
                         <button
@@ -993,10 +997,17 @@ export const Header: React.FC<HeaderProps> = ({
                   </div>
 
                   {/* Myket Link / Purchase */}
-                  <div className="flex items-center justify-between border-t border-slate-800/80 pt-2.5">
-                    <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                      Myket Store
-                    </span>
+                  <div className="flex items-center justify-between border-t border-slate-800/80 pt-2.5 gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                        Myket Store
+                      </span>
+                      {cachedUpdate && (
+                        <span className="px-1.5 py-0.5 rounded bg-cyan-950 border border-cyan-500/50 text-[10px] font-mono font-bold text-cyan-300">
+                          New v{cachedUpdate.latestVersion}
+                        </span>
+                      )}
+                    </div>
                     <button
                       type="button"
                       onClick={async () => {
@@ -1006,7 +1017,7 @@ export const Header: React.FC<HeaderProps> = ({
                           window.open(MYKET_WEB_URL, '_blank');
                         }
                       }}
-                      className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 rounded-lg text-xs font-bold text-amber-300 flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                      className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 rounded-lg text-xs font-bold text-amber-300 flex items-center gap-1.5 transition-all shadow-sm cursor-pointer shrink-0"
                       title="Application Store Page"
                     >
                       <ShoppingCart className="w-3.5 h-3.5 text-amber-400" />

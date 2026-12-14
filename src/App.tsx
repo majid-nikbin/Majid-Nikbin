@@ -13,7 +13,15 @@ import {
 import { useSensors } from './hooks/useSensors';
 import { useGnssStatus } from './hooks/useGnssStatus';
 import { serialService } from './services/serialService';
-import { getLicenseStatus, syncTrialWithServer, OFFICIAL_SUPPORT_EMAIL } from './services/licenseService';
+import { getLicenseStatus, syncTrialWithServer, MYKET_DETAILS_INTENT, MYKET_WEB_URL } from './services/licenseService';
+import {
+  checkMyketUpdateOncePerDay,
+  getCachedAvailableUpdate,
+  getDismissedUpdateVersion,
+  dismissMyketUpdateBanner,
+  MyketUpdateInfo,
+} from './services/myketUpdateService';
+import { Browser } from '@capacitor/browser';
 import { Header, ActiveTab } from './components/Header';
 import { GpsStatusTab } from './components/GpsStatusTab';
 import { CompassDial } from './components/CompassDial';
@@ -23,7 +31,7 @@ import { NmeaTransmitter } from './components/NmeaTransmitter';
 import { NmeaMonitor } from './components/NmeaMonitor';
 import { UsbDriverGuide } from './components/UsbDriverGuide';
 import { formatMarineDDM, formatHeadingDeg, estimateMagneticDeclination } from './utils/geo';
-import { Navigation, ArrowRight } from 'lucide-react';
+import { Navigation, ArrowRight, Download, X, ExternalLink } from 'lucide-react';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('nav');
@@ -32,6 +40,7 @@ export default function App() {
   const [licenseStatus, setLicenseStatus] = useState(() => getLicenseStatus());
   const [showAboutModal, setShowAboutModal] = useState<boolean>(false);
   const [exitToast, setExitToast] = useState<string | null>(null);
+  const [myketUpdate, setMyketUpdate] = useState<MyketUpdateInfo | null>(null);
 
   // GPS Status Tab preferences (persisted)
   const [gnssConstellationMode, setGnssConstellationMode] = useState<GnssConstellationMode>(() => {
@@ -111,6 +120,30 @@ export default function App() {
 
     window.addEventListener('online', handleOnline);
     return () => window.removeEventListener('online', handleOnline);
+  }, []);
+
+  // Quiet background Myket storefront update check (at most once per day, zero offline retry loops)
+  useEffect(() => {
+    let cancelled = false;
+
+    getCachedAvailableUpdate().then((cached) => {
+      if (!cancelled && cached && getDismissedUpdateVersion() !== cached.latestVersion) {
+        setMyketUpdate(cached);
+      }
+    });
+
+    const timer = window.setTimeout(() => {
+      checkMyketUpdateOncePerDay().then((info) => {
+        if (!cancelled && info && getDismissedUpdateVersion() !== info.latestVersion) {
+          setMyketUpdate(info);
+        }
+      });
+    }, 4000);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, []);
 
   // Handle Android Hardware Back Button (Capacitor Native) & Browser PopState Double-Back Protection
@@ -297,6 +330,64 @@ export default function App() {
 
       {/* Main Content Area - Fully Scrollable */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 flex flex-col gap-6 overflow-y-auto">
+        {/* New Version Available Banner (from Myket storefront background check) */}
+        {myketUpdate && (
+          <div
+            className={`p-3 sm:p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-3 shadow-lg backdrop-blur-md animate-fadeIn ${
+              isNightMode
+                ? 'bg-red-950/90 border-red-700 text-red-100'
+                : 'bg-slate-900/95 border-cyan-500/60 text-slate-100 shadow-cyan-950/30'
+            }`}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-cyan-500/20 border border-cyan-400/70 flex items-center justify-center text-cyan-300 shrink-0">
+                <Download className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs sm:text-sm font-bold text-white">
+                    New Version Available on Myket
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-cyan-950 border border-cyan-500/50 text-[10px] font-mono font-bold text-cyan-300">
+                    v{myketUpdate.latestVersion}
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono text-slate-400">
+                  Installed: v{myketUpdate.currentVersion} • Tap Update to view on Myket
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 ml-auto">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await Browser.open({ url: MYKET_DETAILS_INTENT, windowName: '_system' });
+                  } catch {
+                    window.open(MYKET_WEB_URL, '_blank');
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black font-mono flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <span>Update</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  dismissMyketUpdateBanner(myketUpdate.latestVersion);
+                  setMyketUpdate(null);
+                }}
+                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white border border-slate-700 transition-colors cursor-pointer"
+                title="Dismiss"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Active Background Navigation Status Banner (When on other tabs) */}
         {activeNavSession && activeNavSession.isNavigating && activeTab !== 'route' && (
           <div className={`p-3.5 sm:p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 shadow-xl backdrop-blur-md transition-all ${

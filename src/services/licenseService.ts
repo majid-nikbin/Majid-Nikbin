@@ -35,13 +35,13 @@ export const DEVELOPER_GOOGLE_EMAILS = [
 const GOOGLE_USER_STORAGE_KEY = 'mariner_google_user_v1';
 const AUTO_DEV_UNLOCKED_KEY = 'mariner_dev_auto_unlocked_v1';
 
-// 30 Days Trial Duration (General App is now free & unrestricted; OTG Hardware has 5-Month Warning & 6-Month Myket Expiration)
+// 30 Days Trial Duration (General App is now free & unrestricted; OTG Hardware has 8-Month Warning & 9-Month Myket Expiration)
 export const TRIAL_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
 
-// OTG Hardware Serial Specific Licensing (5 Months Warning / 6 Months Hard Expiration)
-export const OTG_WARNING_DAYS = 150; // 5 months (150 days)
+// OTG Hardware Serial Specific Licensing (8 Months Warning / 9 Months Hard Expiration)
+export const OTG_WARNING_DAYS = 240; // 8 months (240 days - 1 month before 9-month expiration)
 export const OTG_WARNING_MS = OTG_WARNING_DAYS * 24 * 60 * 60 * 1000;
-export const OTG_EXPIRATION_DAYS = 180; // 6 months (180 days)
+export const OTG_EXPIRATION_DAYS = 270; // 9 months (270 days)
 export const OTG_EXPIRATION_MS = OTG_EXPIRATION_DAYS * 24 * 60 * 60 * 1000;
 
 export const OTG_LICENSE_KEY = 'mariner_otg_activated_key_v1';
@@ -496,10 +496,10 @@ export function dismissOtgWarning(): void {
 
 /**
  * Retrieves the specific OTG Hardware Serial Port License status.
- * - Months 0-5 (0-150 days): Free trial, fully active. No days or warnings mentioned.
- * - Month 5-6 (150-180 days): Warning period ("منقضی می‌شود - خرید از مایکت"), dismissible.
- * - Month 6+ (180+ days): Hardware OTG blocked until purchased on Myket or activated via developer code.
- * - If activated via Myket or Developer PIN (2450): Permanently activated, no purchase needed even after 5 months!
+ * - Months 0-8 (0-240 days): Free trial, fully active. No days or warnings mentioned.
+ * - Month 8-9 (240-270 days): Warning period ("منقضی می‌شود - خرید از مایکت"), dismissible.
+ * - Month 9+ (270+ days): Hardware OTG blocked until purchased on Myket or activated via developer code.
+ * - If activated via Myket or Developer PIN (2450): Permanently activated, no purchase needed even after 8 months!
  */
 export function getOtgLicenseStatus(): OtgLicenseStatus {
   const deviceId = getOrCreateDeviceId();
@@ -557,11 +557,11 @@ export function getOtgLicenseStatus(): OtgLicenseStatus {
 
   const elapsedMs = Math.max(0, effectiveNow - firstInstallTs);
   const daysUsed = Math.floor(elapsedMs / (1000 * 60 * 60 * 24));
-  const remainingUntil6Months = Math.max(0, OTG_EXPIRATION_MS - elapsedMs);
-  const daysRemaining = Math.ceil(remainingUntil6Months / (1000 * 60 * 60 * 24));
+  const remainingUntil9Months = Math.max(0, OTG_EXPIRATION_MS - elapsedMs);
+  const daysRemaining = Math.ceil(remainingUntil9Months / (1000 * 60 * 60 * 24));
 
   if (elapsedMs >= OTG_EXPIRATION_MS) {
-    // 6 months expired: Hard lock on OTG serial feature
+    // 9 months expired: Hard lock on OTG serial feature
     return {
       isActivated: false,
       isWarningPeriod: false,
@@ -575,7 +575,7 @@ export function getOtgLicenseStatus(): OtgLicenseStatus {
   }
 
   if (elapsedMs >= OTG_WARNING_MS) {
-    // 5 months grace period: Warning active, but dismissible
+    // 8 months grace period (1 month before expiration): Warning active, but dismissible
     return {
       isActivated: false,
       isWarningPeriod: true,
@@ -588,7 +588,7 @@ export function getOtgLicenseStatus(): OtgLicenseStatus {
     };
   }
 
-  // Under 5 months: normal active usage
+  // Under 8 months: normal active usage
   return {
     isActivated: false,
     isWarningPeriod: false,
@@ -831,7 +831,7 @@ export function deactivateLicense(): void {
 }
 
 /**
- * Developer Testing Simulator: Simulates age of app in days to test 5-month warning and 6-month expiration
+ * Developer Testing Simulator: Simulates age of app in days to test 8-month warning and 9-month expiration
  */
 export function simulateAppAgeDays(days: number): void {
   try {
