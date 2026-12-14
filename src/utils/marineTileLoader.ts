@@ -434,6 +434,8 @@ function loadDirectImageNoCors(
   });
 }
 
+const SEAMARK_MIN_NON_EMPTY_BYTES = 350;
+
 function isSeamarkUrl(url: string): boolean {
   return url.includes('tiles.openseamap.org/seamark/');
 }
@@ -463,7 +465,7 @@ async function storeTileResponseInCache(
 ): Promise<void> {
   if (isSeamarkUrl(url)) {
     const tileBlob = blob || (await resp.clone().blob());
-    if (!tileBlob || tileBlob.size < 90) return;
+    if (!tileBlob || tileBlob.size <= SEAMARK_MIN_NON_EMPTY_BYTES) return;
     const headers = new Headers();
     headers.set('Content-Type', resp.headers.get('Content-Type') || 'image/png');
     headers.set(SEAMARK_FETCHED_HEADER, String(Date.now()));
@@ -502,12 +504,22 @@ function runNextSeamarkBgTask() {
         const cache = await getOrOpenTileCache();
         if (resp.ok) {
           const blob = await resp.blob();
-          if (blob.size >= 90) {
+          if (blob.size > SEAMARK_MIN_NON_EMPTY_BYTES) {
             if (cache) {
               await storeTileResponseInCache(cache, task.url, resp, blob);
               notifyCacheUpdated();
             }
             await decodeBlobIntoMemory(blob, task.key, task.onLoaded);
+          } else {
+            EMPTY_SEAMARK_TILES.add(task.url);
+            if (cache) {
+              await cache.delete(task.url);
+              CACHED_URLS_SET.delete(task.url);
+            }
+            if (hasMemoryTile(task.key)) {
+              releaseMemoryTile(task.key);
+              if (task.onLoaded) task.onLoaded();
+            }
           }
         } else if (resp.status === 404) {
           // Seamark removed in latest OpenSeaMap update: purge stale cached tile
@@ -610,6 +622,12 @@ function requestTileImage(
             const cachedResp = await cache.match(candidateUrl);
             if (cachedResp && cachedResp.ok) {
               const blob = await cachedResp.blob();
+              if (isSeamark && blob.size <= SEAMARK_MIN_NON_EMPTY_BYTES) {
+                EMPTY_SEAMARK_TILES.add(candidateUrl);
+                await cache.delete(candidateUrl);
+                CACHED_URLS_SET.delete(candidateUrl);
+                continue;
+              }
               const ok = await decodeBlobIntoMemory(blob, key, onLoaded);
               if (ok) {
                 CACHED_URLS_SET.add(candidateUrl);
@@ -648,6 +666,12 @@ function requestTileImage(
           if (resp.ok) {
             const respForCache = resp.clone();
             const blob = await resp.blob();
+            if (isSeamark && blob.size <= SEAMARK_MIN_NON_EMPTY_BYTES) {
+              // OpenSeaMap returns a 334-byte all-transparent PNG when high zoom omits pipelines/marks
+              EMPTY_SEAMARK_TILES.add(candidateUrl);
+              if (onLoaded) onLoaded();
+              return;
+            }
             const decoded = await decodeBlobIntoMemory(blob, key, onLoaded);
             if (decoded) {
               if (cache) {
@@ -661,6 +685,7 @@ function requestTileImage(
           } else if (isSeamark && resp.status === 404) {
             // OpenSeaMap returns 404 for open sea squares with no buoys/marks; cache negative hit for session
             EMPTY_SEAMARK_TILES.add(candidateUrl);
+            if (onLoaded) onLoaded();
             return;
           }
           // HTTP 404 / 403 / empty tile -> continue to next fallback URL
@@ -696,6 +721,93 @@ export function tileToGeoBounds(x: number, y: number, z: number) {
   const maxLat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
   const minLat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n2) - Math.exp(-n2)));
   return { minLon, maxLon, minLat, maxLat };
+}
+
+/**
+ * Draw OpenSeaMap Seamark tile with full parent overzoom fallback (z-1 down to z=8).
+ * Guarantees offshore submarine pipelines, platforms, and buoys remain visible when zooming into z=15..19
+ * even where OpenSeaMap returns blank 334-byte PNGs at very high zooms.
+ */
+function drawSeamarkTileWithOverzoom(
+  ctx: CanvasRenderingContext2D,
+  z: number,
+  tx: number,
+  ty: number,
+  drawX: number,
+  drawY: number,
+  tileWidth: number,
+  tileHeight: number,
+  onTileLoaded: () => void,
+  isWrappedLon: boolean = false,
+  expectedTileW: number = tileWidth
+) {
+  const maxSeamarkZ = 18;
+  const targetZ = Math.min(maxSeamarkZ, z);
+  const shiftFromZ = z - targetZ;
+  const targetX = tx >> shiftFromZ;
+  const targetY = ty >> shiftFromZ;
+  const seamarkUrl = getOpenSeaMapTileUrl(targetZ, targetX, targetY);
+  const seamarkKey = `seamark:${targetZ}:${targetX}:${targetY}`;
+  const seamarkImg = requestTileImage(seamarkUrl, seamarkKey, onTileLoaded);
+
+  if (seamarkImg) {
+    if (shiftFromZ === 0) {
+      ctx.drawImage(seamarkImg, drawX, drawY, tileWidth, tileHeight);
+      if (isWrappedLon) {
+        ctx.drawImage(seamarkImg, drawX + expectedTileW, drawY, tileWidth, tileHeight);
+      }
+      return;
+    }
+    const divisor = 1 << shiftFromZ;
+    const natW = seamarkImg.naturalWidth || 256;
+    const natH = seamarkImg.naturalHeight || 256;
+    const subW = natW / divisor;
+    const subH = natH / divisor;
+    const mask = divisor - 1;
+    const sx = (tx & mask) * subW;
+    const sy = (ty & mask) * subH;
+    ctx.drawImage(seamarkImg, sx, sy, subW, subH, drawX, drawY, tileWidth, tileHeight);
+    return;
+  }
+
+  // Fallback to nearest non-empty parent seamark tile (z-1 down to z=8)
+  for (let pz = targetZ - 1; pz >= 8; pz--) {
+    const shift = z - pz;
+    const px = tx >> shift;
+    const py = ty >> shift;
+    const parentKey = `seamark:${pz}:${px}:${py}`;
+    const parentImg = getMemoryTile(parentKey);
+    if (parentImg) {
+      const divisor = 1 << shift;
+      const natW = parentImg.naturalWidth || 256;
+      const natH = parentImg.naturalHeight || 256;
+      const subW = natW / divisor;
+      const subH = natH / divisor;
+      if (subW >= 0.5 && subH >= 0.5) {
+        const mask = divisor - 1;
+        const sx = (tx & mask) * subW;
+        const sy = (ty & mask) * subH;
+        ctx.drawImage(parentImg, sx, sy, subW, subH, drawX, drawY, tileWidth, tileHeight);
+        return;
+      }
+    }
+  }
+
+  // If high-zoom seamark tile (z >= 15) is missing or blank, proactively load z=14 (and z=12) parent
+  // so offshore pipelines & platforms always show even when opening directly at high zoom
+  if (targetZ >= 15) {
+    for (const fallbackZ of [14, 12]) {
+      const fShift = z - fallbackZ;
+      const fx = tx >> fShift;
+      const fy = ty >> fShift;
+      const fKey = `seamark:${fallbackZ}:${fx}:${fy}`;
+      const fUrl = getOpenSeaMapTileUrl(fallbackZ, fx, fy);
+      if (!hasMemoryTile(fKey) && !EMPTY_SEAMARK_TILES.has(fUrl)) {
+        requestTileImage(fUrl, fKey, onTileLoaded);
+        break;
+      }
+    }
+  }
 }
 
 /**
@@ -871,14 +983,21 @@ export function renderLiveMapTiles(
         renderedTiles++;
       }
 
-      // Draw OpenSeaMap Seamarks layer on top of base tile if enabled
+      // Draw OpenSeaMap Seamarks layer on top of base tile (with parent overzoom down to z=8)
       if (showSeamarks && z >= 8) {
-        const seamarkUrl = getOpenSeaMapTileUrl(z, tx, ty);
-        const seamarkKey = `seamark:${z}:${tx}:${ty}`;
-        const seamarkImg = requestTileImage(seamarkUrl, seamarkKey, onTileLoaded);
-        if (seamarkImg) {
-          ctx.drawImage(seamarkImg, drawX, drawY, tileWidth, tileHeight);
-        }
+        drawSeamarkTileWithOverzoom(
+          ctx,
+          z,
+          tx,
+          ty,
+          drawX,
+          drawY,
+          tileWidth,
+          tileHeight,
+          onTileLoaded,
+          isWrappedLon,
+          expectedTileW
+        );
       }
     }
   }
@@ -986,12 +1105,7 @@ export function renderOpenSeaMapOverlay(
       const tileWidth = pBottomRight.x - pTopLeft.x;
       const tileHeight = pBottomRight.y - pTopLeft.y;
 
-      const seamarkUrl = getOpenSeaMapTileUrl(z, tx, ty);
-      const seamarkKey = `seamark:${z}:${tx}:${ty}`;
-      const seamarkImg = requestTileImage(seamarkUrl, seamarkKey, onTileLoaded);
-      if (seamarkImg) {
-        ctx.drawImage(seamarkImg, drawX, drawY, tileWidth, tileHeight);
-      }
+      drawSeamarkTileWithOverzoom(ctx, z, tx, ty, drawX, drawY, tileWidth, tileHeight, onTileLoaded);
     }
   }
 }
@@ -1172,12 +1286,18 @@ export async function refreshCachedSeamarkTiles(options?: {
               const memKey = seamarkKeyFromUrl(req.url);
               if (resp.ok) {
                 const blob = await resp.blob();
-                if (blob.size >= 90) {
+                if (blob.size > SEAMARK_MIN_NON_EMPTY_BYTES) {
                   await storeTileResponseInCache(cache, req.url, resp, blob);
                   if (memKey && hasMemoryTile(memKey)) {
                     await decodeBlobIntoMemory(blob, memKey);
                   }
                   refreshed++;
+                } else {
+                  await cache.delete(req.url);
+                  CACHED_URLS_SET.delete(req.url);
+                  EMPTY_SEAMARK_TILES.add(req.url);
+                  if (memKey) releaseMemoryTile(memKey);
+                  removed++;
                 }
               } else if (resp.status === 404) {
                 await cache.delete(req.url);
@@ -1327,11 +1447,11 @@ export async function preCacheAreaTiles(
     if (!uniqueUrlsMap.has(t.url)) uniqueUrlsMap.set(t.url, t);
   });
 
-  // Also include OpenSeaMap Seamark overlay tiles (z=8..15, capped cleanly at 500) so buoys & pipelines work offline
+  // Also include OpenSeaMap Seamark overlay tiles (z=8..14, capped cleanly at 500) so buoys & pipelines work offline & overzoom smoothly
   const seamarkTiles: Array<{ url: string; z: number; x: number; y: number }> = [];
   if (includeSeamarks && maxZoom >= 8) {
     const smMinZ = Math.max(8, minZoom);
-    const smMaxZ = Math.min(15, maxZoom);
+    const smMaxZ = Math.min(14, maxZoom);
     for (let z = smMinZ; z <= smMaxZ && seamarkTiles.length < 500; z++) {
       const numTiles = 1 << z;
       const minTileX = Math.max(0, Math.min(numTiles - 1, Math.floor(((minLon + 180) / 360) * numTiles)));

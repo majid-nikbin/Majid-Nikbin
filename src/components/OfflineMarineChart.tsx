@@ -1728,7 +1728,11 @@ function drawSmoothPolygon(
         if (place.type === 'ocean') {
           ctx.save();
           ctx.font = 'bold 16px sans-serif';
-          ctx.fillStyle = isNightMode ? 'rgba(239, 68, 68, 0.4)' : 'rgba(56, 189, 248, 0.5)';
+          ctx.fillStyle = isNightMode
+            ? 'rgba(239, 68, 68, 0.4)'
+            : mapMode === 'vector'
+            ? 'rgba(30, 41, 59, 0.5)'
+            : 'rgba(241, 245, 249, 0.5)';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           const spaced = place.name.split('').join(' ');
@@ -1758,7 +1762,11 @@ function drawSmoothPolygon(
         if (place.type === 'sea_label') {
           ctx.save();
           ctx.font = 'bold 15px sans-serif';
-          ctx.fillStyle = isNightMode ? 'rgba(239, 68, 68, 0.22)' : 'rgba(56, 189, 248, 0.3)';
+          ctx.fillStyle = isNightMode
+            ? 'rgba(239, 68, 68, 0.22)'
+            : mapMode === 'vector'
+            ? 'rgba(30, 41, 59, 0.42)'
+            : 'rgba(241, 245, 249, 0.35)';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(place.name, pt.x, pt.y);
@@ -1769,9 +1777,20 @@ function drawSmoothPolygon(
         if (place.type === 'strait') {
           ctx.save();
           ctx.font = 'italic bold 12px sans-serif';
-          ctx.fillStyle = isNightMode ? 'rgba(248, 113, 113, 0.85)' : 'rgba(125, 211, 252, 0.95)';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = isNightMode
+            ? 'rgba(20, 5, 5, 0.9)'
+            : mapMode === 'vector'
+            ? 'rgba(255, 255, 255, 0.92)'
+            : 'rgba(15, 23, 42, 0.85)';
+          ctx.strokeText(`⚓ ${place.name}`, pt.x, pt.y);
+          ctx.fillStyle = isNightMode
+            ? '#fca5a5'
+            : mapMode === 'vector'
+            ? '#1e293b'
+            : '#fef08a';
           ctx.fillText(`⚓ ${place.name}`, pt.x, pt.y);
           ctx.restore();
           return;
@@ -2091,7 +2110,7 @@ function drawSmoothPolygon(
           ? (isNightMode ? '#ef4444' : '#f59e0b') 
           : isPassedWp
           ? (isNightMode ? '#15803d' : '#10b981')
-          : (isNightMode ? '#7f1d1d' : '#0ea5e9');
+          : (isNightMode ? '#7f1d1d' : mapMode === 'vector' ? '#7c3aed' : '#fb923c');
         ctx.lineWidth = isTarget ? 1.5 : 1;
         ctx.strokeRect(pt.x + 10, pt.y - 12, badgeWidth, 20);
 
@@ -2334,16 +2353,16 @@ function drawSmoothPolygon(
       ctx.lineCap = 'round';
       ctx.stroke();
 
-      // 2. Inner Blue Core line
+      // 2. Inner High-Contrast Gold Core line
       ctx.beginPath();
       ctx.moveTo(boatPt.x, boatPt.y);
       ctx.lineTo(headX, headY);
-      ctx.strokeStyle = isNightMode ? '#ef4444' : '#0284c7';
+      ctx.strokeStyle = isNightMode ? '#ef4444' : '#fbbf24';
       ctx.lineWidth = 2.2;
       ctx.lineCap = 'round';
       ctx.stroke();
 
-      // Arrow tip with Red border and Blue fill
+      // Arrow tip with Red border and Gold fill
       ctx.save();
       ctx.translate(headX, headY);
       ctx.rotate(headingRad);
@@ -2352,7 +2371,7 @@ function drawSmoothPolygon(
       ctx.lineTo(-5, 4);
       ctx.lineTo(5, 4);
       ctx.closePath();
-      ctx.fillStyle = isNightMode ? '#ef4444' : '#0284c7';
+      ctx.fillStyle = isNightMode ? '#ef4444' : '#fbbf24';
       ctx.fill();
       ctx.strokeStyle = '#dc2626';
       ctx.lineWidth = 2;
@@ -2372,11 +2391,11 @@ function drawSmoothPolygon(
       ctx.lineTo(-8, 2);  // Port Mid
       ctx.closePath();
 
-      // Hull Fill (Marine Cyan/Blue)
-      ctx.fillStyle = isNightMode ? '#ef4444' : '#0ea5e9';
+      // Hull Fill (High-contrast Gold-Amber distinct from sea blue)
+      ctx.fillStyle = isNightMode ? '#ef4444' : '#f59e0b';
       ctx.fill();
 
-      // High-contrast Red Outer Stroke (خط دور قرمز پررنگ متمایز از آبی دریا)
+      // High-contrast Red Outer Stroke
       ctx.strokeStyle = '#dc2626';
       ctx.lineWidth = 2.8;
       ctx.lineJoin = 'round';
@@ -2445,9 +2464,9 @@ function drawSmoothPolygon(
       if (barWidthPx > 10 && barWidthPx < 320) {
         ctx.save();
         // Scale Bar Background Pill
-        ctx.fillStyle = isNightMode ? 'rgba(20, 5, 5, 0.85)' : 'rgba(15, 23, 42, 0.85)';
+        ctx.fillStyle = isNightMode ? 'rgba(20, 5, 5, 0.85)' : 'rgba(15, 23, 42, 0.88)';
         ctx.fillRect(barX - 6, barY - 15, barWidthPx + 12, 22);
-        ctx.strokeStyle = isNightMode ? 'rgba(239, 68, 68, 0.4)' : 'rgba(56, 189, 248, 0.4)';
+        ctx.strokeStyle = isNightMode ? 'rgba(239, 68, 68, 0.4)' : 'rgba(251, 191, 36, 0.55)';
         ctx.lineWidth = 1;
         ctx.strokeRect(barX - 6, barY - 15, barWidthPx + 12, 22);
 
@@ -2459,13 +2478,13 @@ function drawSmoothPolygon(
         ctx.lineTo(barX + barWidthPx, barY);
         ctx.moveTo(barX + barWidthPx, barY - 3);
         ctx.lineTo(barX + barWidthPx, barY + 3);
-        ctx.strokeStyle = isNightMode ? '#ef4444' : '#38bdf8';
+        ctx.strokeStyle = isNightMode ? '#ef4444' : '#fbbf24';
         ctx.lineWidth = 2;
         ctx.stroke();
 
         // Label
         ctx.font = 'bold 9px monospace';
-        ctx.fillStyle = isNightMode ? '#fca5a5' : '#e0f2fe';
+        ctx.fillStyle = isNightMode ? '#fca5a5' : '#f8fafc';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
         ctx.fillText(barLabel, barX + barWidthPx / 2, barY - 3);
@@ -4178,7 +4197,7 @@ function drawSmoothPolygon(
             </label>
 
             {/* Buoys */}
-            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-cyan-400 text-[11px]">
+            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-amber-300 text-[11px]">
               <span className="flex items-center gap-1.5">
                 <Zap className="w-3.5 h-3.5 text-emerald-400" />
                 <span>Navigation Buoys & Marks (IALA)</span>
@@ -4187,22 +4206,22 @@ function drawSmoothPolygon(
                 type="checkbox" 
                 checked={showBuoys} 
                 onChange={(e) => setShowBuoys(e.target.checked)} 
-                className="rounded accent-cyan-500"
+                className="rounded accent-emerald-500"
               />
             </label>
 
             {/* OpenSeaMap Seamarks (available in both Chart & Satellite modes, auto-refreshed every 5 days) */}
             <div className="flex flex-col gap-1">
-              <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-cyan-400 text-[11px]">
+              <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-amber-300 text-[11px]">
                 <span className="flex items-center gap-1.5">
-                  <Anchor className="w-3.5 h-3.5 text-cyan-400" />
+                  <Anchor className="w-3.5 h-3.5 text-purple-400" />
                   <span>OpenSeaMap Hydrographic Seamarks</span>
                 </span>
                 <input 
                   type="checkbox" 
                   checked={showLiveSeamarks} 
                   onChange={(e) => setShowLiveSeamarks(e.target.checked)} 
-                  className="rounded accent-cyan-500"
+                  className="rounded accent-purple-500"
                 />
               </label>
               {showLiveSeamarks && (
@@ -4216,7 +4235,7 @@ function drawSmoothPolygon(
                     type="button"
                     onClick={handleManualRefreshSeamarks}
                     disabled={isRefreshingSeamarks || !isOnline}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-cyan-300 transition-colors"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-amber-300 transition-colors"
                     title="Refresh cached seamarks now"
                   >
                     <RefreshCw className={`w-2.5 h-2.5 ${isRefreshingSeamarks ? 'animate-spin' : ''}`} />
@@ -4227,7 +4246,7 @@ function drawSmoothPolygon(
             </div>
 
             {/* Oil Rigs */}
-            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-cyan-400 text-[11px]">
+            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-amber-300 text-[11px]">
               <span className="flex items-center gap-1.5">
                 <Flame className="w-3.5 h-3.5 text-amber-400" />
                 <span>Offshore Oil & Gas Platforms</span>
@@ -4236,12 +4255,12 @@ function drawSmoothPolygon(
                 type="checkbox" 
                 checked={showOilPlatforms} 
                 onChange={(e) => setShowOilPlatforms(e.target.checked)} 
-                className="rounded accent-cyan-500"
+                className="rounded accent-amber-500"
               />
             </label>
 
             {/* Lighthouses */}
-            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-cyan-400 text-[11px]">
+            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-amber-300 text-[11px]">
               <span className="flex items-center gap-1.5">
                 <Radio className="w-3.5 h-3.5 text-yellow-400" />
                 <span>Lighthouses & Light Beacons</span>
@@ -4250,12 +4269,12 @@ function drawSmoothPolygon(
                 type="checkbox" 
                 checked={showLighthouses} 
                 onChange={(e) => setShowLighthouses(e.target.checked)} 
-                className="rounded accent-cyan-500"
+                className="rounded accent-yellow-500"
               />
             </label>
 
             {/* TSS Shipping Lanes */}
-            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-cyan-400 text-[11px]">
+            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-amber-300 text-[11px]">
               <span className="flex items-center gap-1.5">
                 <Navigation className="w-3.5 h-3.5 text-fuchsia-400" />
                 <span>Traffic Separation Schemes (TSS)</span>
@@ -4264,77 +4283,77 @@ function drawSmoothPolygon(
                 type="checkbox" 
                 checked={showShippingLanes} 
                 onChange={(e) => setShowShippingLanes(e.target.checked)} 
-                className="rounded accent-cyan-500"
+                className="rounded accent-fuchsia-500"
               />
             </label>
 
             {/* Submarine Pipelines */}
-            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-cyan-400 text-[11px]">
+            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-amber-300 text-[11px]">
               <span className="flex items-center gap-1.5">
-                <Activity className="w-3.5 h-3.5 text-rose-400" />
+                <Activity className="w-3.5 h-3.5 text-orange-400" />
                 <span>Submarine Pipelines & Power Cables</span>
               </span>
               <input 
                 type="checkbox" 
                 checked={showPipelines} 
                 onChange={(e) => setShowPipelines(e.target.checked)} 
-                className="rounded accent-cyan-500"
+                className="rounded accent-orange-500"
               />
             </label>
 
             {/* Depth Soundings */}
-            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-cyan-400 text-[11px]">
+            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-amber-300 text-[11px]">
               <span className="flex items-center gap-1.5">
-                <Crosshair className="w-3.5 h-3.5 text-cyan-400" />
+                <Crosshair className="w-3.5 h-3.5 text-rose-400" />
                 <span>Depth Soundings (Bathymetric)</span>
               </span>
               <input 
                 type="checkbox" 
                 checked={showSoundings} 
                 onChange={(e) => setShowSoundings(e.target.checked)} 
-                className="rounded accent-cyan-500"
+                className="rounded accent-rose-500"
               />
             </label>
 
             {/* Bathymetry */}
-            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-cyan-400 text-[11px]">
+            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-amber-300 text-[11px]">
               <span className="flex items-center gap-1.5">
-                <Waves className="w-3.5 h-3.5 text-cyan-400" />
+                <Waves className="w-3.5 h-3.5 text-amber-300" />
                 <span>Depth Contours & Gradient Fills</span>
               </span>
               <input 
                 type="checkbox" 
                 checked={showBathymetry} 
                 onChange={(e) => setShowBathymetry(e.target.checked)} 
-                className="rounded accent-cyan-500"
+                className="rounded accent-amber-400"
               />
             </label>
 
             {/* Graticule */}
-            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-cyan-400 text-[11px]">
+            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-amber-300 text-[11px]">
               <span className="flex items-center gap-1.5">
-                <Compass className="w-3.5 h-3.5 text-slate-400" />
+                <Compass className="w-3.5 h-3.5 text-slate-300" />
                 <span>Geographic Graticule (Lat/Lon Grid)</span>
               </span>
               <input 
                 type="checkbox" 
                 checked={showGraticule} 
                 onChange={(e) => setShowGraticule(e.target.checked)} 
-                className="rounded accent-cyan-500"
+                className="rounded accent-slate-400"
               />
             </label>
 
             {/* Range Rings */}
-            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-cyan-400 text-[11px]">
+            <label className="flex items-center justify-between gap-2 cursor-pointer hover:text-amber-300 text-[11px]">
               <span className="flex items-center gap-1.5">
-                <Navigation2 className="w-3.5 h-3.5 text-slate-400" />
+                <Navigation2 className="w-3.5 h-3.5 text-slate-300" />
                 <span>Vessel Range Rings</span>
               </span>
               <input 
                 type="checkbox" 
                 checked={showRangeRings} 
                 onChange={(e) => setShowRangeRings(e.target.checked)} 
-                className="rounded accent-cyan-500"
+                className="rounded accent-slate-400"
               />
             </label>
           </div>
