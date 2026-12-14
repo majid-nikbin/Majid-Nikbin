@@ -1074,22 +1074,22 @@ export const MARINE_LIGHTHOUSES: MarineLighthouse[] = [
 // 5. Traffic Separation Schemes (TSS) & Shipping Fairways
 // =========================================================================
 export const SHIPPING_LANES_TSS: MarineShippingLane[] = [
-  // Strait of Hormuz Inbound Lane (Entering Persian Gulf from Oman Sea)
+  // Strait of Hormuz Inbound Lane (Entering Persian Gulf from Oman Sea - North of Musandam/Quoins)
   {
     name: 'Hormuz Inbound Lane (TSS)',
     laneType: 'inbound',
     directionDeg: 285,
     points: [
-      [56.80, 26.10], [56.55, 26.35], [56.25, 26.48], [55.80, 26.45], [55.20, 26.40], [54.50, 26.45]
+      [56.85, 26.15], [56.60, 26.48], [56.32, 26.62], [55.85, 26.52], [55.20, 26.45], [54.50, 26.48]
     ]
   },
-  // Strait of Hormuz Outbound Lane (Exiting Persian Gulf to Oman Sea)
+  // Strait of Hormuz Outbound Lane (Exiting Persian Gulf to Oman Sea - South of Larak/Hormuz)
   {
     name: 'Hormuz Outbound Lane (TSS)',
     laneType: 'outbound',
     directionDeg: 105,
     points: [
-      [54.50, 26.65], [55.20, 26.60], [55.80, 26.65], [56.30, 26.68], [56.65, 26.50], [56.95, 26.25]
+      [54.50, 26.64], [55.20, 26.61], [55.85, 26.68], [56.32, 26.76], [56.72, 26.60], [56.98, 26.28]
     ]
   },
   // Hormuz Separation Zone
@@ -1097,25 +1097,25 @@ export const SHIPPING_LANES_TSS: MarineShippingLane[] = [
     name: 'Hormuz TSS Separation Zone',
     laneType: 'separation_zone',
     points: [
-      [54.50, 26.55], [55.20, 26.50], [55.80, 26.55], [56.28, 26.58], [56.60, 26.42], [56.88, 26.18]
+      [54.50, 26.56], [55.20, 26.53], [55.85, 26.60], [56.32, 26.69], [56.66, 26.54], [56.92, 26.22]
     ]
   },
-  // Persian Gulf Central Tanker Route
+  // Persian Gulf Central Deep-Water Tanker Route (Strictly offshore)
   {
     name: 'Persian Gulf Central Tanker Route',
     laneType: 'fairway',
     directionDeg: 300,
     points: [
-      [54.50, 26.50], [53.80, 26.90], [52.80, 27.50], [51.50, 28.30], [50.50, 29.00], [49.20, 29.80]
+      [54.50, 26.56], [53.75, 26.42], [52.60, 26.88], [51.35, 27.58], [50.35, 28.52], [49.55, 29.40]
     ]
   },
-  // Caspian Sea Central Shipping Corridor
+  // Caspian Sea Central Shipping Corridor (Strictly offshore)
   {
     name: 'Caspian Sea Main Shipping Corridor',
     laneType: 'fairway',
     directionDeg: 355,
     points: [
-      [50.00, 37.60], [50.20, 38.50], [50.60, 40.00], [50.40, 41.50], [49.50, 43.50], [48.50, 45.50]
+      [50.00, 37.65], [50.35, 38.60], [50.70, 40.10], [50.45, 41.50], [49.70, 43.20], [49.00, 44.75]
     ]
   },
   // Black Sea Main Shipping Corridor
@@ -1579,7 +1579,7 @@ export const SUBMARINE_PIPELINES_AND_CABLES: SubmarinePipeline[] = [
     name: 'Bushehr Maritime Protection Zone',
     type: 'restricted_area',
     points: [
-      [50.80, 28.90], [50.90, 28.90], [50.90, 28.80], [50.80, 28.80], [50.80, 28.90]
+      [50.74, 28.86], [50.83, 28.86], [50.83, 28.78], [50.74, 28.78], [50.74, 28.86]
     ]
   }
 ];

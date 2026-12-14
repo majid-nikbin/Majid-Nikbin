@@ -1066,9 +1066,17 @@ function drawSmoothPolygon(
     // 2. GEOGRAPHIC GRATICULE (Lat/Lon Grid)
     // =========================================================================
     if (showGraticule) {
-      ctx.strokeStyle = isNightMode ? 'rgba(220, 38, 38, 0.14)' : 'rgba(56, 189, 248, 0.16)';
+      ctx.strokeStyle = isNightMode
+        ? 'rgba(220, 38, 38, 0.14)'
+        : mapMode === 'vector'
+        ? 'rgba(30, 41, 59, 0.18)'
+        : 'rgba(148, 163, 184, 0.22)';
       ctx.lineWidth = 1;
-      ctx.fillStyle = isNightMode ? 'rgba(248, 113, 113, 0.7)' : 'rgba(148, 163, 184, 0.8)';
+      ctx.fillStyle = isNightMode
+        ? 'rgba(248, 113, 113, 0.7)'
+        : mapMode === 'vector'
+        ? 'rgba(30, 41, 59, 0.75)'
+        : 'rgba(203, 213, 225, 0.8)';
       ctx.font = '9px monospace';
 
       const bounds = {
@@ -1139,26 +1147,26 @@ function drawSmoothPolygon(
         });
 
         if (pipe.type === 'gas_pipeline') {
-          ctx.strokeStyle = isNightMode ? '#ef4444' : '#06b6d4';
-          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = isNightMode ? '#ef4444' : mapMode === 'vector' ? '#ea580c' : '#fb923c';
+          ctx.lineWidth = 2.4;
           ctx.setLineDash([8, 6, 2, 6]);
           ctx.stroke();
         } else if (pipe.type === 'oil_pipeline') {
-          ctx.strokeStyle = isNightMode ? '#f97316' : '#eab308';
-          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = isNightMode ? '#f97316' : mapMode === 'vector' ? '#b45309' : '#facc15';
+          ctx.lineWidth = 2.4;
           ctx.setLineDash([10, 4]);
           ctx.stroke();
         } else if (pipe.type === 'power_cable') {
-          ctx.strokeStyle = isNightMode ? '#ec4899' : '#d946ef';
-          ctx.lineWidth = 1.8;
+          ctx.strokeStyle = isNightMode ? '#ec4899' : mapMode === 'vector' ? '#9333ea' : '#e879f9';
+          ctx.lineWidth = 2.0;
           ctx.setLineDash([4, 4]);
           ctx.stroke();
         } else if (pipe.type === 'restricted_area') {
           ctx.closePath();
-          ctx.fillStyle = isNightMode ? 'rgba(239, 68, 68, 0.15)' : 'rgba(236, 72, 153, 0.15)';
+          ctx.fillStyle = isNightMode ? 'rgba(239, 68, 68, 0.15)' : 'rgba(220, 38, 38, 0.14)';
           ctx.fill();
-          ctx.strokeStyle = isNightMode ? '#ef4444' : '#ec4899';
-          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = isNightMode ? '#ef4444' : mapMode === 'vector' ? '#dc2626' : '#f43f5e';
+          ctx.lineWidth = 1.7;
           ctx.setLineDash([6, 6]);
           ctx.stroke();
         }
@@ -1169,8 +1177,20 @@ function drawSmoothPolygon(
           const midIdx = Math.floor(pipe.points.length / 2);
           const midPt = geoToCanvas(pipe.points[midIdx][0], pipe.points[midIdx][1], width, height);
           ctx.font = 'bold 8.5px monospace';
-          ctx.fillStyle = isNightMode ? '#fca5a5' : '#67e8f9';
           ctx.textAlign = 'center';
+          ctx.lineJoin = 'round';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = isNightMode
+            ? 'rgba(20, 5, 5, 0.92)'
+            : mapMode === 'vector'
+            ? 'rgba(255, 255, 255, 0.94)'
+            : 'rgba(2, 6, 23, 0.9)';
+          ctx.strokeText(pipe.name, midPt.x, midPt.y - 6);
+          ctx.fillStyle = isNightMode
+            ? '#fca5a5'
+            : mapMode === 'vector'
+            ? (pipe.type === 'gas_pipeline' ? '#c2410c' : pipe.type === 'oil_pipeline' ? '#92400e' : pipe.type === 'power_cable' ? '#7e22ce' : '#b91c1c')
+            : (pipe.type === 'gas_pipeline' ? '#fdba74' : pipe.type === 'oil_pipeline' ? '#fde047' : pipe.type === 'power_cable' ? '#f0abfc' : '#fda4af');
           ctx.fillText(pipe.name, midPt.x, midPt.y - 6);
         }
         ctx.restore();
@@ -1193,12 +1213,20 @@ function drawSmoothPolygon(
         });
 
         if (lane.laneType === 'separation_zone') {
-          ctx.strokeStyle = isNightMode ? 'rgba(236, 72, 153, 0.4)' : 'rgba(217, 70, 239, 0.45)';
+          ctx.strokeStyle = isNightMode
+            ? 'rgba(236, 72, 153, 0.4)'
+            : mapMode === 'vector'
+            ? 'rgba(162, 28, 175, 0.38)'
+            : 'rgba(217, 70, 239, 0.45)';
           ctx.lineWidth = 6;
           ctx.setLineDash([4, 4]);
           ctx.stroke();
         } else {
-          ctx.strokeStyle = isNightMode ? 'rgba(244, 114, 182, 0.7)' : 'rgba(217, 70, 239, 0.8)';
+          ctx.strokeStyle = isNightMode
+            ? 'rgba(244, 114, 182, 0.7)'
+            : mapMode === 'vector'
+            ? 'rgba(162, 28, 175, 0.85)'
+            : 'rgba(232, 121, 249, 0.85)';
           ctx.lineWidth = 2;
           ctx.setLineDash([8, 6]);
           ctx.stroke();
@@ -1217,7 +1245,7 @@ function drawSmoothPolygon(
           ctx.save();
           ctx.translate(arrowX, arrowY);
           ctx.rotate(angle);
-          ctx.fillStyle = isNightMode ? '#f472b6' : '#d946ef';
+          ctx.fillStyle = isNightMode ? '#f472b6' : mapMode === 'vector' ? '#a21caf' : '#e879f9';
           ctx.beginPath();
           ctx.moveTo(8, 0);
           ctx.lineTo(-6, -5);
@@ -1228,8 +1256,16 @@ function drawSmoothPolygon(
 
           if (zoom >= 25) {
             ctx.font = 'bold 9px sans-serif';
-            ctx.fillStyle = isNightMode ? '#fbcfe8' : '#fae8ff';
             ctx.textAlign = 'center';
+            ctx.lineJoin = 'round';
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = isNightMode
+              ? 'rgba(20, 5, 5, 0.9)'
+              : mapMode === 'vector'
+              ? 'rgba(255, 255, 255, 0.92)'
+              : 'rgba(2, 6, 23, 0.9)';
+            ctx.strokeText(lane.name, 0, -8);
+            ctx.fillStyle = isNightMode ? '#fbcfe8' : mapMode === 'vector' ? '#86198f' : '#f5d0fe';
             ctx.fillText(lane.name, 0, -8);
           }
           ctx.restore();
@@ -1250,8 +1286,12 @@ function drawSmoothPolygon(
         const radiusPx = (anc.radiusNm / 60) * (zoom * 10);
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, Math.max(8, radiusPx), 0, Math.PI * 2);
-        ctx.strokeStyle = isNightMode ? 'rgba(239, 68, 68, 0.6)' : 'rgba(20, 184, 166, 0.7)';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = isNightMode
+          ? 'rgba(239, 68, 68, 0.6)'
+          : mapMode === 'vector'
+          ? 'rgba(21, 128, 61, 0.88)'
+          : 'rgba(74, 222, 128, 0.85)';
+        ctx.lineWidth = 1.6;
         ctx.setLineDash([4, 4]);
         ctx.stroke();
         ctx.setLineDash([]);
@@ -1263,7 +1303,15 @@ function drawSmoothPolygon(
 
         if (zoom >= 24) {
           ctx.font = 'bold 9px sans-serif';
-          ctx.fillStyle = isNightMode ? '#fca5a5' : '#5eead4';
+          ctx.lineJoin = 'round';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = isNightMode
+            ? 'rgba(20, 5, 5, 0.92)'
+            : mapMode === 'vector'
+            ? 'rgba(255, 255, 255, 0.94)'
+            : 'rgba(2, 6, 23, 0.9)';
+          ctx.strokeText(anc.name, pt.x, pt.y + 14);
+          ctx.fillStyle = isNightMode ? '#fca5a5' : mapMode === 'vector' ? '#14532d' : '#86efac';
           ctx.fillText(anc.name, pt.x, pt.y + 14);
         }
         ctx.restore();
@@ -1310,8 +1358,12 @@ function drawSmoothPolygon(
         ctx.beginPath();
         ctx.moveTo(-arrowLen / 2, 0);
         ctx.lineTo(arrowLen / 2, 0);
-        ctx.strokeStyle = isNightMode ? 'rgba(239, 68, 68, 0.7)' : 'rgba(56, 189, 248, 0.8)';
-        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = isNightMode
+          ? 'rgba(239, 68, 68, 0.7)'
+          : mapMode === 'vector'
+          ? 'rgba(55, 48, 163, 0.88)'
+          : 'rgba(163, 230, 53, 0.88)';
+        ctx.lineWidth = 2;
         ctx.stroke();
 
         // Arrowhead
@@ -1321,24 +1373,34 @@ function drawSmoothPolygon(
         ctx.lineTo(arrowLen / 2 - 4, 0);
         ctx.lineTo(arrowLen / 2 - 6, 3);
         ctx.closePath();
-        ctx.fillStyle = isNightMode ? '#ef4444' : '#38bdf8';
+        ctx.fillStyle = isNightMode ? '#ef4444' : mapMode === 'vector' ? '#3730a3' : '#a3e635';
         ctx.fill();
 
         ctx.restore();
 
         if (zoom >= 22) {
           ctx.font = 'bold 8.5px monospace';
-          ctx.fillStyle = isNightMode ? '#fca5a5' : '#7dd3fc';
           ctx.textAlign = 'center';
-          ctx.fillText(`🌊 ${stream.rateKnots} kts (${stream.bearingDeg}°)`, pt.x, pt.y + 12);
+          ctx.lineJoin = 'round';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = isNightMode
+            ? 'rgba(20, 5, 5, 0.92)'
+            : mapMode === 'vector'
+            ? 'rgba(255, 255, 255, 0.94)'
+            : 'rgba(2, 6, 23, 0.9)';
+          const streamLabel = `🌊 ${stream.rateKnots} kts (${stream.bearingDeg}°)`;
+          ctx.strokeText(streamLabel, pt.x, pt.y + 12);
+          ctx.fillStyle = isNightMode ? '#fca5a5' : mapMode === 'vector' ? '#312e81' : '#bef264';
+          ctx.fillText(streamLabel, pt.x, pt.y + 12);
         }
       });
     }
 
     // =========================================================================
-    // 6B. TRANSPARENT BATHYMETRY ISOBATH CONTOUR OVERLAY (Chart & Satellite)
+    // 6B. BATHYMETRY ISOBATH CONTOURS (Only in offline fallback when no live tiles exist,
+    //     so simplified 15-point coastal contours never cut across detailed shorelines/islands)
     // =========================================================================
-    if (showBathymetry && activeZoom >= 10) {
+    if (showBathymetry && tileRenderResult.renderedTiles === 0 && activeZoom >= 10) {
       BATHYMETRY_CONTOURS.forEach((contour) => {
         if (contour.points.length < 3) return;
         const screenPts = contour.points.map(([lon, lat]) => geoToCanvas(lon, lat, width, height));
@@ -1579,9 +1641,17 @@ function drawSmoothPolygon(
         if (zoom >= 22) {
           ctx.font = 'bold 8.5px monospace';
           const buoyText = `🔘 ${buoy.name} [${buoy.lightChar}]`;
-          ctx.fillStyle = isNightMode ? '#fca5a5' : '#cbd5e1';
           ctx.textAlign = 'left';
           ctx.textBaseline = 'middle';
+          ctx.lineJoin = 'round';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = isNightMode
+            ? 'rgba(20, 5, 5, 0.92)'
+            : mapMode === 'vector'
+            ? 'rgba(255, 255, 255, 0.94)'
+            : 'rgba(2, 6, 23, 0.9)';
+          ctx.strokeText(buoyText, pt.x + 8, pt.y);
+          ctx.fillStyle = isNightMode ? '#fca5a5' : mapMode === 'vector' ? '#0f172a' : '#f8fafc';
           ctx.fillText(buoyText, pt.x + 8, pt.y);
         }
         ctx.restore();
@@ -1774,7 +1844,7 @@ function drawSmoothPolygon(
           ctx.save();
           ctx.beginPath();
           ctx.arc(pt.x, pt.y, 3.5, 0, Math.PI * 2);
-          ctx.fillStyle = isNightMode ? '#ef4444' : '#38bdf8';
+          ctx.fillStyle = isNightMode ? '#ef4444' : mapMode === 'vector' ? '#d97706' : '#fbbf24';
           ctx.fill();
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = 1;
@@ -1785,11 +1855,11 @@ function drawSmoothPolygon(
           const tw = ctx.measureText(labelText).width + 8;
           ctx.fillStyle = isNightMode ? 'rgba(20, 5, 5, 0.88)' : 'rgba(15, 23, 42, 0.88)';
           ctx.fillRect(pt.x + 6, pt.y - 8, tw, 16);
-          ctx.strokeStyle = isNightMode ? '#7f1d1d' : 'rgba(56, 189, 248, 0.5)';
+          ctx.strokeStyle = isNightMode ? '#7f1d1d' : 'rgba(245, 158, 11, 0.65)';
           ctx.lineWidth = 1;
           ctx.strokeRect(pt.x + 6, pt.y - 8, tw, 16);
 
-          ctx.fillStyle = isNightMode ? '#fca5a5' : '#e0f2fe';
+          ctx.fillStyle = isNightMode ? '#fca5a5' : '#fef3c7';
           ctx.textAlign = 'left';
           ctx.textBaseline = 'middle';
           ctx.fillText(labelText, pt.x + 10, pt.y);
@@ -1844,14 +1914,18 @@ function drawSmoothPolygon(
       ctx.beginPath();
       ctx.moveTo(boatPt.x, boatPt.y);
       ctx.lineTo(firstWpPt.x, firstWpPt.y);
-      ctx.strokeStyle = isNightMode ? 'rgba(239, 68, 68, 0.35)' : 'rgba(6, 182, 212, 0.45)';
-      ctx.lineWidth = 4;
+      ctx.strokeStyle = isNightMode
+        ? 'rgba(239, 68, 68, 0.35)'
+        : mapMode === 'vector'
+        ? 'rgba(255, 255, 255, 0.85)'
+        : 'rgba(15, 23, 42, 0.65)';
+      ctx.lineWidth = 4.5;
       ctx.stroke();
 
       ctx.beginPath();
       ctx.moveTo(boatPt.x, boatPt.y);
       ctx.lineTo(firstWpPt.x, firstWpPt.y);
-      ctx.strokeStyle = isNightMode ? '#ef4444' : '#06b6d4';
+      ctx.strokeStyle = isNightMode ? '#ef4444' : mapMode === 'vector' ? '#7c3aed' : '#f59e0b';
       ctx.lineWidth = 2.5;
       ctx.setLineDash([8, 5]);
       ctx.lineDashOffset = -animPhase * 6;
@@ -1867,12 +1941,12 @@ function drawSmoothPolygon(
         const originLabel = `${originDist.toFixed(1)} NM • ${formatHeadingDeg(originBrg)}`;
         ctx.font = 'bold 9px monospace';
         const olW = ctx.measureText(originLabel).width + 8;
-        ctx.fillStyle = isNightMode ? 'rgba(20, 5, 5, 0.9)' : 'rgba(15, 23, 42, 0.9)';
+        ctx.fillStyle = isNightMode ? 'rgba(20, 5, 5, 0.9)' : 'rgba(15, 23, 42, 0.92)';
         ctx.fillRect(midOX - olW / 2, midOY - 8, olW, 16);
-        ctx.strokeStyle = isNightMode ? '#ef4444' : '#06b6d4';
+        ctx.strokeStyle = isNightMode ? '#ef4444' : mapMode === 'vector' ? '#a855f7' : '#f59e0b';
         ctx.lineWidth = 1;
         ctx.strokeRect(midOX - olW / 2, midOY - 8, olW, 16);
-        ctx.fillStyle = isNightMode ? '#fca5a5' : '#67e8f9';
+        ctx.fillStyle = isNightMode ? '#fca5a5' : mapMode === 'vector' ? '#e9d5ff' : '#fde68a';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(originLabel, midOX, midOY);
@@ -1890,12 +1964,20 @@ function drawSmoothPolygon(
           const isPassedLeg = isRouteNav && i < currentLegIdx - 1;
           const isCurrentRouteLeg = isRouteNav && i === currentLegIdx - 1;
 
+          // Contrasting casing under route line so it never blends with blue water
+          ctx.beginPath();
+          ctx.moveTo(ptA.x, ptA.y);
+          ctx.lineTo(ptB.x, ptB.y);
+          ctx.strokeStyle = mapMode === 'vector' && !isNightMode ? 'rgba(255, 255, 255, 0.85)' : 'rgba(15, 23, 42, 0.6)';
+          ctx.lineWidth = isCurrentRouteLeg ? 5.5 : 4.2;
+          ctx.stroke();
+
           ctx.beginPath();
           ctx.moveTo(ptA.x, ptA.y);
           ctx.lineTo(ptB.x, ptB.y);
 
           if (isPassedLeg) {
-            ctx.strokeStyle = isNightMode ? '#15803d' : '#10b981';
+            ctx.strokeStyle = isNightMode ? '#15803d' : '#059669';
             ctx.lineWidth = 2.5;
             ctx.setLineDash([4, 4]);
           } else if (isCurrentRouteLeg) {
@@ -1904,8 +1986,9 @@ function drawSmoothPolygon(
             ctx.setLineDash([8, 4]);
             ctx.lineDashOffset = -animPhase * 6;
           } else {
-            ctx.strokeStyle = activeRoute.color || (isNightMode ? '#ef4444' : '#06b6d4');
-            ctx.lineWidth = 2.5;
+            const customColor = activeRoute.color && activeRoute.color !== '#06b6d4' ? activeRoute.color : null;
+            ctx.strokeStyle = customColor || (isNightMode ? '#ef4444' : mapMode === 'vector' ? '#7c3aed' : '#fb923c');
+            ctx.lineWidth = 2.6;
             ctx.setLineDash([8, 4]);
           }
 
@@ -1930,7 +2013,7 @@ function drawSmoothPolygon(
             ctx.lineTo(-5, 3.5);
             ctx.strokeStyle = isCurrentRouteLeg 
               ? (isNightMode ? '#ef4444' : '#f59e0b') 
-              : (isNightMode ? '#f87171' : '#38bdf8');
+              : (isNightMode ? '#f87171' : mapMode === 'vector' ? '#7c3aed' : '#fb923c');
             ctx.lineWidth = 2;
             ctx.stroke();
             ctx.restore();
@@ -1941,12 +2024,12 @@ function drawSmoothPolygon(
               const legLabel = `${legDistNm.toFixed(1)} NM • ${formatHeadingDeg(legBrg)}`;
               ctx.font = 'bold 8.5px monospace';
               const lw = ctx.measureText(legLabel).width + 8;
-              ctx.fillStyle = isNightMode ? 'rgba(20, 5, 5, 0.85)' : 'rgba(15, 23, 42, 0.85)';
+              ctx.fillStyle = isNightMode ? 'rgba(20, 5, 5, 0.85)' : 'rgba(15, 23, 42, 0.88)';
               ctx.fillRect(midX - lw / 2, midY + 8, lw, 14);
-              ctx.strokeStyle = isNightMode ? '#7f1d1d' : '#0ea5e9';
+              ctx.strokeStyle = isNightMode ? '#7f1d1d' : mapMode === 'vector' ? '#9333ea' : '#f59e0b';
               ctx.lineWidth = 0.8;
               ctx.strokeRect(midX - lw / 2, midY + 8, lw, 14);
-              ctx.fillStyle = isNightMode ? '#fca5a5' : '#7dd3fc';
+              ctx.fillStyle = isNightMode ? '#fca5a5' : mapMode === 'vector' ? '#e9d5ff' : '#fde68a';
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
               ctx.fillText(legLabel, midX, midY + 15);
@@ -1985,7 +2068,7 @@ function drawSmoothPolygon(
           ? (isNightMode ? '#ef4444' : '#f59e0b') 
           : isPassedWp
           ? (isNightMode ? '#15803d' : '#10b981')
-          : (isNightMode ? '#b91c1c' : '#06b6d4');
+          : (isNightMode ? '#b91c1c' : '#7c3aed');
         ctx.fill();
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 1.5;
@@ -2188,14 +2271,22 @@ function drawSmoothPolygon(
             if (radius > 12 && radius < Math.max(width, height) * 1.8) {
               ctx.beginPath();
               ctx.arc(boatPt.x, boatPt.y, radius, 0, Math.PI * 2);
-              ctx.strokeStyle = isNightMode ? 'rgba(239, 68, 68, 0.35)' : 'rgba(56, 189, 248, 0.35)';
+              ctx.strokeStyle = isNightMode
+                ? 'rgba(239, 68, 68, 0.35)'
+                : mapMode === 'vector'
+                ? 'rgba(30, 41, 59, 0.45)'
+                : 'rgba(226, 232, 240, 0.42)';
               ctx.lineWidth = 1;
               ctx.setLineDash([3, 4]);
               ctx.stroke();
               ctx.setLineDash([]);
 
-              ctx.fillStyle = isNightMode ? 'rgba(239, 68, 68, 0.7)' : 'rgba(148, 163, 184, 0.85)';
-              ctx.font = '8.5px monospace';
+              ctx.fillStyle = isNightMode
+                ? 'rgba(239, 68, 68, 0.7)'
+                : mapMode === 'vector'
+                ? '#1e293b'
+                : 'rgba(226, 232, 240, 0.9)';
+              ctx.font = 'bold 8.5px monospace';
               ctx.fillText(`${ringM}m`, boatPt.x + radius + 2, boatPt.y - 2);
             }
           });
@@ -2207,14 +2298,22 @@ function drawSmoothPolygon(
             if (radius > 12 && radius < Math.max(width, height) * 1.8) {
               ctx.beginPath();
               ctx.arc(boatPt.x, boatPt.y, radius, 0, Math.PI * 2);
-              ctx.strokeStyle = isNightMode ? 'rgba(239, 68, 68, 0.25)' : 'rgba(56, 189, 248, 0.28)';
+              ctx.strokeStyle = isNightMode
+                ? 'rgba(239, 68, 68, 0.25)'
+                : mapMode === 'vector'
+                ? 'rgba(30, 41, 59, 0.4)'
+                : 'rgba(226, 232, 240, 0.38)';
               ctx.lineWidth = 1;
               ctx.setLineDash([3, 4]);
               ctx.stroke();
               ctx.setLineDash([]);
 
-              ctx.fillStyle = isNightMode ? 'rgba(239, 68, 68, 0.6)' : 'rgba(148, 163, 184, 0.8)';
-              ctx.font = '8.5px monospace';
+              ctx.fillStyle = isNightMode
+                ? 'rgba(239, 68, 68, 0.6)'
+                : mapMode === 'vector'
+                ? '#1e293b'
+                : 'rgba(226, 232, 240, 0.85)';
+              ctx.font = 'bold 8.5px monospace';
               ctx.fillText(`${ringNm}NM`, boatPt.x + radius + 2, boatPt.y - 2);
             }
           });
