@@ -22,11 +22,7 @@ import {
   AlertTriangle,
   X,
   Check,
-  RefreshCw,
-  ChevronUp,
-  ChevronDown,
-  ChevronsUp,
-  ChevronsDown
+  RefreshCw
 } from 'lucide-react';
 import { NmeaLogEntry, SerialPortStatus } from '../types';
 import { parseNmeaSentence } from '../utils/nmea';
@@ -67,15 +63,6 @@ export const NmeaMonitor: React.FC<NmeaMonitorProps> = ({
   const [otgLicense, setOtgLicense] = useState(() => getOtgLicenseStatus());
 
   const terminalContainerRef = useRef<HTMLDivElement>(null);
-  const scrollTrackRef = useRef<HTMLDivElement>(null);
-  const isDraggingRailRef = useRef<boolean>(false);
-  const [scrollMetrics, setScrollMetrics] = useState({
-    thumbHeightPct: 100,
-    thumbTopPct: 0,
-    hasOverflow: false,
-    isAtTop: true,
-    isAtBottom: true,
-  });
 
   // Background fallback URL for WebUSB/WebSerial hardware driver runtime
   const HARDWARE_SERIAL_FALLBACK_URL = WEB_HARDWARE_MIRROR_URL;
@@ -109,25 +96,6 @@ export const NmeaMonitor: React.FC<NmeaMonitorProps> = ({
     return () => unsub();
   }, []);
 
-  const syncScrollMetrics = () => {
-    const el = terminalContainerRef.current;
-    if (!el) return;
-    const { scrollTop, scrollHeight, clientHeight } = el;
-    const maxScroll = Math.max(0, scrollHeight - clientHeight);
-    const hasOverflow = maxScroll > 4;
-    const thumbHeightPct = hasOverflow ? Math.max(12, Math.min(100, (clientHeight / scrollHeight) * 100)) : 100;
-    const ratio = hasOverflow ? Math.max(0, Math.min(1, scrollTop / maxScroll)) : 0;
-    const thumbTopPct = ratio * (100 - thumbHeightPct);
-
-    setScrollMetrics({
-      thumbHeightPct,
-      thumbTopPct,
-      hasOverflow,
-      isAtTop: scrollTop <= 4,
-      isAtBottom: maxScroll - scrollTop <= 24,
-    });
-  };
-
   // Auto-scroll ONLY inside the terminal container (never scrollIntoView on the page window!)
   useEffect(() => {
     const el = terminalContainerRef.current;
@@ -135,7 +103,6 @@ export const NmeaMonitor: React.FC<NmeaMonitorProps> = ({
     if (autoScroll) {
       el.scrollTop = el.scrollHeight;
     }
-    syncScrollMetrics();
   }, [logs, autoScroll, directionFilter, searchFilter]);
 
   const handleTerminalScroll = () => {
@@ -146,65 +113,6 @@ export const NmeaMonitor: React.FC<NmeaMonitorProps> = ({
     if (autoScroll && maxScroll - el.scrollTop > 32) {
       setAutoScroll(false);
     }
-    syncScrollMetrics();
-  };
-
-  const scrollTerminalToTop = () => {
-    const el = terminalContainerRef.current;
-    if (!el) return;
-    setAutoScroll(false);
-    el.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const scrollTerminalToBottom = () => {
-    const el = terminalContainerRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
-    setAutoScroll(true);
-    syncScrollMetrics();
-  };
-
-  const scrollTerminalBy = (deltaY: number) => {
-    const el = terminalContainerRef.current;
-    if (!el) return;
-    if (deltaY < 0) setAutoScroll(false);
-    el.scrollBy({ top: deltaY, behavior: 'smooth' });
-  };
-
-  const applyRailPointerPosition = (clientY: number) => {
-    const track = scrollTrackRef.current;
-    const el = terminalContainerRef.current;
-    if (!track || !el) return;
-    const rect = track.getBoundingClientRect();
-    if (rect.height <= 0) return;
-    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-    if (maxScroll <= 0) return;
-    const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
-    el.scrollTop = ratio * maxScroll;
-    if (ratio < 0.96) {
-      setAutoScroll(false);
-    } else {
-      setAutoScroll(true);
-    }
-    syncScrollMetrics();
-  };
-
-  const handleRailPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    isDraggingRailRef.current = true;
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    applyRailPointerPosition(e.clientY);
-  };
-
-  const handleRailPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDraggingRailRef.current) return;
-    e.preventDefault();
-    applyRailPointerPosition(e.clientY);
-  };
-
-  const handleRailPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    isDraggingRailRef.current = false;
-    e.currentTarget.releasePointerCapture?.(e.pointerId);
   };
 
   const handleDismissWarning = () => {
@@ -428,7 +336,7 @@ export const NmeaMonitor: React.FC<NmeaMonitorProps> = ({
   return (
     <div
       id="nmea-monitor-container"
-      className={`p-6 rounded-2xl border transition-all flex flex-col gap-6 ${
+      className={`p-3.5 sm:p-6 rounded-2xl border transition-all flex flex-col gap-4 sm:gap-6 ${
         isNightMode
           ? 'bg-zinc-950/80 border-red-900/50 text-red-100 shadow-xl'
           : 'bg-slate-800/40 border-slate-700 text-slate-200 shadow-xl'
@@ -966,165 +874,82 @@ export const NmeaMonitor: React.FC<NmeaMonitorProps> = ({
         </div>
       </div>
 
-      {/* Terminal View with dedicated side scroll control bar */}
-      <div className="flex items-stretch gap-2">
-        <div
-          id="nmea-terminal-feed"
-          ref={terminalContainerRef}
-          onScroll={handleTerminalScroll}
-          className="flex-1 min-w-0 h-80 sm:h-96 bg-[#020617] rounded-2xl border border-slate-700 p-4 font-mono text-[11px] text-green-500 overflow-y-auto leading-relaxed shadow-inner flex flex-col gap-1 select-text"
-        >
-          {filteredLogs.length === 0 ? (
-            <div className="m-auto text-center text-slate-600 py-12 flex flex-col items-center gap-2">
-              <Activity className="w-8 h-8 opacity-40 animate-pulse" />
-              <p className="text-slate-500">Awaiting NMEA 0183 sentence traffic...</p>
-              <p className="text-[10px] text-slate-600">Connect USB OTG or start transmission to view live sentence stream.</p>
-            </div>
-          ) : (
-            filteredLogs.map((entry) => {
-              const isSelected = selectedLog?.id === entry.id;
-              return (
-                <div
-                  key={entry.id}
-                  onClick={() => setSelectedLog(entry)}
-                  className={`px-2 py-1 rounded cursor-pointer transition-colors flex items-start gap-2.5 ${
-                    isSelected
-                      ? 'bg-slate-800/80 border-l-2 border-cyan-400'
-                      : 'hover:bg-white/5'
+      {/* Terminal View (full width, single-line rows, internal scrolling only) */}
+      <div
+        id="nmea-terminal-feed"
+        ref={terminalContainerRef}
+        onScroll={handleTerminalScroll}
+        className="w-full h-80 sm:h-96 bg-[#020617] rounded-2xl border border-slate-700 p-2.5 sm:p-4 font-mono text-[10px] sm:text-[11px] text-green-500 overflow-y-auto overflow-x-auto leading-snug shadow-inner flex flex-col gap-0.5 select-text"
+      >
+        {filteredLogs.length === 0 ? (
+          <div className="m-auto text-center text-slate-600 py-12 flex flex-col items-center gap-2">
+            <Activity className="w-8 h-8 opacity-40 animate-pulse" />
+            <p className="text-slate-500">Awaiting NMEA 0183 sentence traffic...</p>
+            <p className="text-[10px] text-slate-600">Connect USB OTG or start transmission to view live sentence stream.</p>
+          </div>
+        ) : (
+          filteredLogs.map((entry) => {
+            const isSelected = selectedLog?.id === entry.id;
+            return (
+              <div
+                key={entry.id}
+                onClick={() => setSelectedLog(entry)}
+                className={`px-1.5 sm:px-2 py-1 rounded cursor-pointer transition-colors flex items-center gap-1.5 sm:gap-2.5 whitespace-nowrap min-w-max ${
+                  isSelected
+                    ? 'bg-slate-800/80 border-l-2 border-cyan-400'
+                    : 'hover:bg-white/5'
+                }`}
+              >
+                <span className="text-slate-500 text-[9px] sm:text-[10px] shrink-0 tabular-nums">
+                  {entry.timestamp}
+                </span>
+
+                <span
+                  className={`text-[9px] sm:text-[10px] px-1 sm:px-1.5 py-0.5 leading-none rounded font-bold shrink-0 ${
+                    entry.direction === 'RX'
+                      ? 'bg-green-950 text-green-400 border border-green-800'
+                      : 'bg-cyan-950 text-cyan-400 border border-cyan-800'
                   }`}
                 >
-                  <span className="text-slate-600 text-[10px] shrink-0 pt-0.5">
-                    {entry.timestamp}
-                  </span>
+                  {entry.direction}
+                </span>
 
-                  <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded font-bold shrink-0 ${
-                      entry.direction === 'RX'
-                        ? 'bg-green-950 text-green-400 border border-green-800'
-                        : 'bg-cyan-950 text-cyan-400 border border-cyan-800'
-                    }`}
-                  >
-                    {entry.direction}
-                  </span>
+                <span
+                  className={`whitespace-nowrap ${
+                    entry.direction === 'RX' ? 'text-green-400' : 'text-cyan-300'
+                  }`}
+                >
+                  {entry.raw}
+                </span>
 
-                  <span
-                    className={`flex-1 break-all ${
-                      entry.direction === 'RX' ? 'text-green-400' : 'text-cyan-300'
-                    }`}
-                  >
-                    {entry.raw}
-                  </span>
-
-                  {entry.isValidChecksum ? (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-green-500 shrink-0 mt-0.5" />
-                  ) : (
-                    <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
-                  )}
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        {/* Dedicated vertical scroll control rail for moving inside logs without affecting page scroll */}
-        <div
-          aria-label="Log window scrollbar"
-          className={`w-9 sm:w-10 shrink-0 h-80 sm:h-96 rounded-2xl border flex flex-col items-center justify-between py-1.5 px-1 gap-1.5 select-none ${
-            isNightMode
-              ? 'bg-zinc-950 border-red-900/60'
-              : 'bg-slate-900/95 border-slate-700'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={scrollTerminalToTop}
-            title="Scroll to top"
-            disabled={!scrollMetrics.hasOverflow || scrollMetrics.isAtTop}
-            className="w-7 h-7 rounded-lg flex items-center justify-center bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-35 transition-colors active:scale-95"
-          >
-            <ChevronsUp className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => scrollTerminalBy(-180)}
-            title="Scroll up"
-            disabled={!scrollMetrics.hasOverflow || scrollMetrics.isAtTop}
-            className="w-7 h-7 rounded-lg flex items-center justify-center bg-slate-800 hover:bg-slate-700 text-cyan-300 disabled:opacity-35 transition-colors active:scale-95"
-          >
-            <ChevronUp className="w-4 h-4" />
-          </button>
-
-          {/* Draggable/clickable vertical track */}
-          <div
-            ref={scrollTrackRef}
-            onPointerDown={handleRailPointerDown}
-            onPointerMove={handleRailPointerMove}
-            onPointerUp={handleRailPointerUp}
-            onPointerCancel={handleRailPointerUp}
-            title="Drag to scroll logs"
-            className="flex-1 w-full relative flex justify-center py-0.5 touch-none cursor-pointer"
-          >
-            <div className="w-2.5 h-full rounded-full bg-slate-950 border border-slate-800 relative overflow-hidden">
-              <div
-                style={{
-                  height: `${scrollMetrics.thumbHeightPct}%`,
-                  top: `${scrollMetrics.thumbTopPct}%`,
-                }}
-                className={`absolute left-0 right-0 rounded-full transition-[background-color] ${
-                  scrollMetrics.hasOverflow
-                    ? isNightMode
-                      ? 'bg-red-600/80'
-                      : 'bg-cyan-500/85 shadow-[0_0_8px_rgba(34,211,238,0.45)]'
-                    : 'bg-slate-700/60'
-                }`}
-              />
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => scrollTerminalBy(180)}
-            title="Scroll down"
-            disabled={!scrollMetrics.hasOverflow || scrollMetrics.isAtBottom}
-            className="w-7 h-7 rounded-lg flex items-center justify-center bg-slate-800 hover:bg-slate-700 text-cyan-300 disabled:opacity-35 transition-colors active:scale-95"
-          >
-            <ChevronDown className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={scrollTerminalToBottom}
-            title="Jump to latest & auto-scroll"
-            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors active:scale-95 ${
-              autoScroll
-                ? isNightMode
-                  ? 'bg-red-700 text-white'
-                  : 'bg-cyan-600 text-white shadow-[0_0_8px_rgba(34,211,238,0.35)]'
-                : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-            }`}
-          >
-            <ChevronsDown className="w-4 h-4" />
-          </button>
-        </div>
+                {entry.isValidChecksum ? (
+                  <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-green-500 shrink-0" />
+                ) : (
+                  <XCircle className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-rose-500 shrink-0" />
+                )}
+              </div>
+            );
+          })
+        )}
       </div>
 
       {/* Manual Injector */}
-      <form onSubmit={handleSendCustom} className="flex items-center gap-2">
+      <form onSubmit={handleSendCustom} className="flex items-center gap-2 min-w-0">
         <input
           id="input-manual-sentence"
           type="text"
-          placeholder="Send custom NMEA sentence or command (e.g. $HCHDT,090.0,T)..."
+          placeholder="Send custom NMEA sentence (e.g. $HCHDT,090.0,T)..."
           value={customSentence}
           onChange={(e) => setCustomSentence(e.target.value)}
-          className="flex-1 bg-slate-900 border border-slate-700 text-slate-100 text-xs rounded-lg px-4 py-2.5 font-mono focus:ring-1 focus:ring-cyan-500 outline-none"
+          className="flex-1 min-w-0 bg-slate-900 border border-slate-700 text-slate-100 text-xs rounded-lg px-3 py-2.5 font-mono focus:ring-1 focus:ring-cyan-500 outline-none"
         />
         <button
           type="submit"
-          className="flex items-center gap-2 px-5 py-2.5 text-xs font-bold rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white transition-all shadow-md shrink-0"
+          className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 text-xs font-bold rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white transition-all shadow-md shrink-0 whitespace-nowrap"
         >
           <Send className="w-3.5 h-3.5" />
-          <span>Send Sentence</span>
+          <span className="sm:hidden">Send</span>
+          <span className="hidden sm:inline">Send Sentence</span>
         </button>
       </form>
     </div>
