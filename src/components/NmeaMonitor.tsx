@@ -21,11 +21,12 @@ import {
   ExternalLink,
   AlertTriangle,
   X,
-  Check
+  Check,
+  RefreshCw
 } from 'lucide-react';
 import { NmeaLogEntry, SerialPortStatus } from '../types';
 import { parseNmeaSentence } from '../utils/nmea';
-import { serialService } from '../services/serialService';
+import { serialService, MultipleUsbDevicesError, NativeUsbDeviceInfo } from '../services/serialService';
 import { Browser } from '@capacitor/browser';
 import { 
   getOtgLicenseStatus, 
@@ -57,6 +58,7 @@ export const NmeaMonitor: React.FC<NmeaMonitorProps> = ({
   const [copied, setCopied] = useState<boolean>(false);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [showChromeModal, setShowChromeModal] = useState<boolean>(false);
+  const [usbDevicesModal, setUsbDevicesModal] = useState<NativeUsbDeviceInfo[] | null>(null);
   const [showMyketModal, setShowMyketModal] = useState<boolean>(false);
   const [otgLicense, setOtgLicense] = useState(() => getOtgLicenseStatus());
 
@@ -156,7 +158,7 @@ export const NmeaMonitor: React.FC<NmeaMonitorProps> = ({
     setShowChromeModal(false);
   };
 
-  // Direct WebUSB connection from monitor (with native APK & browser check)
+  // Direct USB connection from monitor (uses built-in Native Android drivers -> WebUSB -> Web Serial)
   const handleConnectWebUsb = async () => {
     const currentOtg = getOtgLicenseStatus();
     setOtgLicense(currentOtg);
@@ -169,23 +171,26 @@ export const NmeaMonitor: React.FC<NmeaMonitorProps> = ({
     setIsConnecting(true);
     setConnectError(null);
 
-    // If inside APK or WebUSB/WebSerial is not supported in this environment
-    if (!serialService.isWebUsbSupported() && !serialService.isWebSerialSupported()) {
+    if (!serialService.isAnyHardwareUsbSupported()) {
       setIsConnecting(false);
       setShowChromeModal(true);
       return;
     }
 
     try {
-      await serialService.connectWebUsb(selectedBaud);
+      await serialService.connect(selectedBaud);
     } catch (err: any) {
-      console.warn('WebUSB Connect error:', err);
+      console.warn('USB Connect error:', err);
+      if (err instanceof MultipleUsbDevicesError || err?.name === 'MultipleUsbDevicesError') {
+        setUsbDevicesModal(err.devices || serialService.listNativeUsbDevices());
+        return;
+      }
       // User cancelled picker dialog
       if (err.name === 'NotFoundError' || err.message?.includes('No device selected') || err.message?.includes('cancelled')) {
         setIsConnecting(false);
         return;
       }
-      if (!serialService.isWebUsbSupported() && !serialService.isWebSerialSupported()) {
+      if (!serialService.isAnyHardwareUsbSupported()) {
         setShowChromeModal(true);
       } else {
         setConnectError(err.message || 'Could not connect to USB hardware device. Check OTG cable connection.');
@@ -193,6 +198,23 @@ export const NmeaMonitor: React.FC<NmeaMonitorProps> = ({
     } finally {
       setIsConnecting(false);
     }
+  };
+
+  const handleSelectNativeDevice = async (deviceName: string) => {
+    setUsbDevicesModal(null);
+    setIsConnecting(true);
+    setConnectError(null);
+    try {
+      await serialService.connect(selectedBaud, deviceName);
+    } catch (err: any) {
+      setConnectError(err?.message || 'Could not connect to selected USB serial converter.');
+    } finally {
+      setIsConnecting(false);
+    }
+  };
+
+  const handleRefreshNativeDevices = () => {
+    setUsbDevicesModal(serialService.listNativeUsbDevices());
   };
 
   // Direct WebSerial connection from monitor
@@ -208,7 +230,7 @@ export const NmeaMonitor: React.FC<NmeaMonitorProps> = ({
     setIsConnecting(true);
     setConnectError(null);
 
-    if (!serialService.isWebSerialSupported() && !serialService.isWebUsbSupported()) {
+    if (!serialService.isAnyHardwareUsbSupported()) {
       setIsConnecting(false);
       setShowChromeModal(true);
       return;
@@ -222,7 +244,7 @@ export const NmeaMonitor: React.FC<NmeaMonitorProps> = ({
         setIsConnecting(false);
         return;
       }
-      if (!serialService.isWebUsbSupported() && !serialService.isWebSerialSupported()) {
+      if (!serialService.isAnyHardwareUsbSupported()) {
         setShowChromeModal(true);
       } else {
         setConnectError(err.message || 'Could not connect to USB hardware device. Check OTG cable connection.');
@@ -325,7 +347,7 @@ export const NmeaMonitor: React.FC<NmeaMonitorProps> = ({
         </div>
       )}
 
-      {/* 5-Month Grace Warning Banner */}
+      {/* 8-Month Grace Warning Banner (1 month before 9-month expiration) */}
       {otgLicense.isWarningPeriod && !otgLicense.isWarningDismissed && (
         <div className="p-3.5 bg-amber-950/90 border border-amber-500/80 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-amber-200 shadow-lg animate-fadeIn">
           <div className="flex items-start sm:items-center gap-2.5">
@@ -360,14 +382,14 @@ export const NmeaMonitor: React.FC<NmeaMonitorProps> = ({
         </div>
       )}
 
-      {/* 6-Month Hard Expiration Banner */}
+      {/* 9-Month Hard Expiration Banner */}
       {otgLicense.isExpired && (
         <div className="p-3.5 bg-rose-950/90 border border-rose-600 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-rose-200 shadow-xl animate-fadeIn">
           <div className="flex items-center gap-2.5">
             <Lock className="w-5 h-5 text-rose-400 shrink-0" />
             <div className="flex flex-col gap-0.5">
               <span className="font-bold text-rose-200">
-                🔒 6-Month Free OTG Trial Period Has Expired.
+                🔒 9-Month Free OTG Trial Period Has Expired.
               </span>
               <span className="text-[11px] text-rose-300/80">
                 To connect USB serial cables and stream NMEA data, please unlock the full version from Myket.
@@ -382,6 +404,80 @@ export const NmeaMonitor: React.FC<NmeaMonitorProps> = ({
             <ShoppingCart className="w-3.5 h-3.5" />
             <span>Unlock License</span>
           </button>
+        </div>
+      )}
+
+      {/* Native Android USB Serial Device Selector Modal (when multiple converters are attached) */}
+      {usbDevicesModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md animate-fadeIn"
+          onClick={() => setUsbDevicesModal(null)}
+        >
+          <div
+            className="relative max-w-md w-full bg-slate-900 border border-cyan-500/60 rounded-2xl p-5 shadow-2xl flex flex-col gap-3.5 text-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+              <div className="flex items-center gap-2 text-cyan-300 font-bold text-sm">
+                <Usb className="w-4 h-4 text-cyan-400" />
+                <span>Select USB-to-Serial Converter</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUsbDevicesModal(null)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {usbDevicesModal.length === 0 ? (
+              <div className="p-4 bg-slate-950 rounded-xl border border-slate-800 text-center text-xs text-slate-400">
+                No USB serial converters found. Check your OTG cable and tap Refresh.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2 max-h-64 overflow-y-auto">
+                {usbDevicesModal.map((dev) => (
+                  <button
+                    key={dev.deviceName}
+                    type="button"
+                    onClick={() => handleSelectNativeDevice(dev.deviceName)}
+                    className="w-full text-left p-3 bg-slate-950 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/60 rounded-xl transition-all flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-white truncate">
+                        {dev.driverName}
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                        {dev.productName || dev.manufacturerName || 'USB Serial Device'}
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-[10px] font-mono text-cyan-400 bg-cyan-950/60 border border-cyan-800/60 px-2 py-1 rounded">
+                      {dev.vendorId}:{dev.productId}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={handleRefreshNativeDevices}
+                className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-300 text-xs font-bold rounded-lg border border-slate-700 flex items-center gap-1.5 transition-colors"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Refresh</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setUsbDevicesModal(null)}
+                className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold rounded-lg border border-slate-700 transition-colors"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -572,7 +668,7 @@ export const NmeaMonitor: React.FC<NmeaMonitorProps> = ({
                 type="button"
                 onClick={handleConnectWebUsb}
                 disabled={isConnecting}
-                title="Connect via WebUSB (Best for Android & MAX485)"
+                title="Connect USB OTG Serial (Native Android Drivers / WebUSB)"
                 className={`flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg transition-all shadow-md ${
                   isNightMode
                     ? 'bg-red-700 hover:bg-red-600 text-white'

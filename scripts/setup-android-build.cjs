@@ -113,6 +113,19 @@ if (fs.existsSync(manifestPath)) {
     fs.writeFileSync(manifestPath, manifest, 'utf8');
     console.log('==> AndroidManifest.xml permissions & Myket queries injected.');
   }
+  if (!manifest.includes('USB_DEVICE_ATTACHED')) {
+    const usbFilter = `
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/device_filter" />
+        </activity>`;
+    manifest = manifest.replace('</activity>', usbFilter);
+    fs.writeFileSync(manifestPath, manifest, 'utf8');
+    console.log('==> AndroidManifest.xml USB_DEVICE_ATTACHED filter injected.');
+  }
 }
 
 // 3. Persistent Fixed Keystore Setup

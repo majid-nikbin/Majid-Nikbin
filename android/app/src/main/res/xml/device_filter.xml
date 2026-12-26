@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- WCH / QinHeng: CH340, CH341, CH9102, CH343, CH342, CH344, CH347, CH9101, CH9103, CH9104 -->
+    <usb-device vendor-id="6790" />
+
+    <!-- Silicon Labs: CP2101, CP2102, CP2102N, CP2103, CP2104, CP2105, CP2108, CP2109, CP2110 -->
+    <usb-device vendor-id="4292" />
+
+    <!-- FTDI: FT232R, FT232RL, FT232H, FT230X, FT231X, FT234XD, FT2232, FT4232, FT4222 -->
+    <usb-device vendor-id="1027" />
+
+    <!-- Prolific: PL2303, PL2303HX, HXA, HXD, TA, RA, SA, EA, GC, GB, GT, GL, GE, GS -->
+    <usb-device vendor-id="1659" />
+
+    <!-- Arduino & Genuine CDC-ACM -->
+    <usb-device vendor-id="9025" />
+    <usb-device vendor-id="10755" />
+
+    <!-- Espressif: ESP32-S2, ESP32-S3, ESP32-C3, ESP32-C6 -->
+    <usb-device vendor-id="12346" />
+
+    <!-- STMicroelectronics: STM32 Virtual COM Port -->
+    <usb-device vendor-id="1155" />
+
+    <!-- Raspberry Pi: RP2040 / Pico -->
+    <usb-device vendor-id="11914" />
+
+    <!-- Teensy (PJRC) -->
+    <usb-device vendor-id="5824" />
+
+    <!-- Microchip / Atmel -->
+    <usb-device vendor-id="1240" />
+    <usb-device vendor-id="1003" />
+
+    <!-- NXP Semiconductors -->
+    <usb-device vendor-id="8137" />
+
+    <!-- Nordic Semiconductor -->
+    <usb-device vendor-id="6421" />
+
+    <!-- u-blox GNSS Receivers -->
+    <usb-device vendor-id="5446" />
+
+    <!-- Quectel / SimCom / MediaTek -->
+    <usb-device vendor-id="11388" />
+    <usb-device vendor-id="7694" />
+    <usb-device vendor-id="3725" />
+
+    <!-- Cypress / Infineon: CY7C65213, CY7C65215 -->
+    <usb-device vendor-id="1204" />
+
+    <!-- Exar / MaxLinear: XR21V1410, XR21B1411, XR21B1420/22/24 -->
+    <usb-device vendor-id="1250" />
+
+    <!-- MosChip / ASIX: MCS7820, MCS7840, MCS7703 -->
+    <usb-device vendor-id="38672" />
+    <usb-device vendor-id="2965" />
+
+    <!-- SparkFun & Adafruit -->
+    <usb-device vendor-id="6991" />
+    <usb-device vendor-id="9114" />
+
+    <!-- Any Standard USB CDC-ACM Serial Device (Class 2 = Communications, Subclass 2 = ACM) -->
+    <usb-device class="2" subclass="2" />
+</resources>
